@@ -41,3 +41,31 @@ pub fn single_quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSeg
         .map_with(|text, e| PathSegment(text, e.span()))
         .labelled("a single-quoted path segment")
 }
+
+// --- 测试和开发入口 ---
+fn parser_main() {
+    // 测试用例
+    let inputs = vec![
+        "\"大大 阿秋\"",
+        "'单引号路径'",
+        "角色", // 这个会在后面测试
+    ];
+
+    println!("--- 测试双引号路径解析器 ---");
+    for input in &inputs {
+        println!("尝试解析: {:?}", input);
+        match quoted_path_parser().parse(input) {
+            Ok(segment) => println!("  -> 成功: {:?}\n", segment),
+            Err(e) => println!("  -> 失败: {:?}\n", e),
+        }
+    }
+    
+    println!("--- 测试单引号路径解析器 ---");
+    for input in &inputs {
+        println!("尝试解析: {:?}", input);
+        match single_quoted_path_parser().parse(input) {
+            Ok(segment) => println!("  -> 成功: {:?}\n", segment),
+            Err(e) => println!("  -> 失败: {:?}\n", e),
+        }
+    }
+}
