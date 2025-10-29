@@ -7,13 +7,17 @@
 // 您可以根据需要替换它，例如 `SimpleSpan` 或自定义类型。
 pub type Span = std::ops::Range<usize>;
 
+/// 一个已解析的路径，表示为一系列的键/段。
+/// 例如 `角色.乌鸦.生命值` 会被解析为 `vec!["角色", "乌鸦", "生命值"]`。
+pub type Path = Vec<String>;
+
 /// 一条完整的 NAS 语句。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     /// 赋值操作: `path = value`
     Assignment {
-        /// 目标路径，例如 `角色.乌鸦.生命值`
-        path: String,
+        /// 目标路径，例如 `vec!["角色", "乌鸦", "生命值"]`
+        path: Path,
         /// 要赋予的值
         value: Value,
         /// 源代码中的位置信息
@@ -21,20 +25,20 @@ pub enum Statement {
     },
     /// 增加操作: `path += value`
     Add {
-        path: String,
+        path: Path,
         value: Value,
         span: Span,
     },
     /// 减少操作: `path -= value`
     Subtract {
-        path: String,
+        path: Path,
         value: Value,
         span: Span,
     },
     /// 上下文块: `path: { ... statements ... }`
     ContextBlock {
         /// 块的路径
-        path: String,
+        path: Path,
         /// 块内的所有语句
         statements: Vec<Statement>,
         span: Span,
