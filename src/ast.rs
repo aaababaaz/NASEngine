@@ -12,11 +12,11 @@ pub type Span = std::ops::Range<usize>;
 /// `角色` -> `PathSegment("角色".to_string())`
 /// `"大大 阿秋"` -> `PathSegment("大大 阿秋".to_string())`
 #[derive(Debug, Clone, PartialEq)]
-pub struct PathSegment(pub String);
+pub struct PathSegment(pub String, pub Span);
 
 /// 一个已解析的路径，表示为一系列的键/段。
 /// 例如 `角色.乌鸦.生命值` 会被解析为 `vec!["角色", "乌鸦", "生命值"]`。
-pub type Path = Vec<PathSegment>;
+pub type Path = (Vec<PathSegment>, Span);
 
 /// 一条完整的 NAS 语句。
 #[derive(Debug, Clone, PartialEq)]
@@ -60,8 +60,8 @@ pub enum Statement {
 /// 一个值，可以是字符串、数字、布尔值或 `null`。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
-    String(String),
-    Number(f64), // NAS 中的数字默认为浮点数
-    Boolean(bool),
-    Null,
+    String(String, Span),
+    Number(f64, Span), // NAS 中的数字默认为浮点数
+    Boolean(bool, Span),
+    Null(Span),
 }
