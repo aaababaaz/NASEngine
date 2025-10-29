@@ -1,16 +1,13 @@
 //! 定义 NAS 的抽象语法树 (AST)。
-//!
-//! 注意：chumsky 的 `Span` 需要从外部库导入。
-//! 您在设计解析器时需要引入它，例如 `use chumsky::prelude::*;`
 
-// 这是一个占位符，代表您将从 chumsky 导入的 Span 类型。
-// 您可以根据需要替换它，例如 `SimpleSpan` 或自定义类型。
-pub type Span = std::ops::Range<usize>;
+// 直接使用 chumsky 的 Span 类型，不再转换
+use chumsky::span::SimpleSpan;
+pub type Span = SimpleSpan;
 
 /// 一个路径段，可以是标识符或带引号的字符串。
 /// 我们统一用 `String` 来表示，以简化模型。
-/// `角色` -> `PathSegment("角色".to_string())`
-/// `"大大 阿秋"` -> `PathSegment("大大 阿秋".to_string())`
+/// `角色` -> `PathSegment("角色".to_string(), span)`
+/// `"大大 阿秋"` -> `PathSegment("大大 阿秋".to_string(), span)`
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathSegment(pub String, pub Span);
 
