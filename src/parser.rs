@@ -2,7 +2,7 @@
 //!
 //! 具体的解析逻辑将由您使用 `chumsky` 在此处实现。
 
-use crate::ast::{Statement, PathSegment};
+use crate::ast::{Path, PathSegment, Statement, Value, Span};
 use crate::error::{NasError, Result};
 use chumsky::prelude::*;
 
@@ -40,6 +40,38 @@ pub fn single_quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSeg
         .then_ignore(just('\''))
         .map_with(|text, e| PathSegment(text, e.span()))
         .labelled("a single-quoted path segment")
+}
+
+/// 解析一个不带引号的路径段。
+/// 它会一直消耗字符，直到遇到一个路径结束符。
+pub fn path_part_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {
+    none_of(".=+-:\n\r\t[]\"")
+        .repeated()
+        .at_least(1)
+        .collect::<String>()
+        .map_with(|text, e| PathSegment(text, e.span()))
+        .labelled("a path part")
+}
+
+/// 解析一个完整的路径段，可以是带引号的或不带引号的。
+pub fn path_segment_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {
+    // 使用 `choice` 组合子，优先尝试解析带引号的字符串
+    choice((
+        quoted_path_parser(),
+        single_quoted_path_parser(),
+        path_part_parser(),
+    ))
+    .labelled("a path segment")
+}
+
+/// 解析一个由点号连接的完整路径。
+pub fn path_parser<'src>() -> impl Parser<'src, &'src str, Path, extra::Err<Rich<'src, char>>> {
+    path_segment_parser()
+        .separated_by(just('.'))
+        .at_least(1) // 路径至少需要一个段
+        .collect::<Vec<PathSegment>>()
+        .map_with(|segments, e| (segments, e.span()))
+        .labelled("a path")
 }
 
 // fn parser_main<'src>() -> impl Parser<'src, &'src str, Result<Vec<Statement>, Vec<NasError>>, extra::Err<Rich<'src, char>>> {                                                                                                                                                                                            
