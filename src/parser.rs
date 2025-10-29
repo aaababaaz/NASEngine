@@ -2,12 +2,12 @@
 //!
 //! 具体的解析逻辑将由您使用 `chumsky` 在此处实现。
 
-use crate::ast::{PathSegment, Statement, Value, Span};
+use crate::ast::{Statement, PathSegment};
 use crate::error::{NasError, Result};
 use chumsky::prelude::*;
-use chumsky::span::SimpleSpan;
 
 /// NAS 解析器结构体。
+/// 在一个真实的实现中，这将存储一个 `chumsky` 解析器。
 pub struct NasParser;
 
 impl NasParser {
@@ -18,38 +18,25 @@ impl NasParser {
 
     /// 解析一个完整的 NAS 脚本字符串。
     pub fn parse(&self, _input: &str) -> Result<Vec<Statement>> {
+        // 您的实现将在这里构建并运行 chumsky 解析器。
+        // 解析器需要将路径字符串（如 "a.b.c"）转换为 `Path`（即 `vec!["a", "b", "c"]`）。
         Err(NasError::ParseError("Parser not yet implemented.".to_string()))
     }
 }
 
-// --- 解析器构建块 ---
-
-/// 解析一个带引号的字符串路径段。
-pub fn quoted_path_parser() -> impl Parser<char, PathSegment, Error = Rich<char>> {
-    just('"')
-        .ignore_then(none_of('"').repeated().collect::<String>())
-        .then_ignore(just('"'))
-        .map_with_span(|text, span| PathSegment(text, span))
+                                                                                                                                                                                                                                                                                                                     
+/// 解析一个带引号的字符串路径段。                                                                                                                                                                                                                                                                                           
+pub fn quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {                                                                                                                                                                                                                                              
+    just('"')                                                                                                                                                                                                                                                                                                                
+        .ignore_then(none_of('"').repeated().collect::<String>())                                                                                                                                                                                                                                                            
+        .then_ignore(just('"'))                                                                                                                                                                                                                                                                                              
+        .map_with(|text, e| PathSegment(text, e.span()))                                                                                                                                                                                                                                                                 
         .labelled("a quoted path segment")
-}
+}                                             
 
-// --- 测试和开发入口 ---
-fn parser_main() {
-    // 测试用例
-    let inputs = vec![
-        "\"大大 阿秋\"",
-        "\"魔力水晶（0.26个单位魔法）\"",
-        "\"常规字符串\"",
-    ];
+// fn parser_main<'src>() -> impl Parser<'src, &'src str, Result<Vec<Statement>, Vec<NasError>>, extra::Err<Rich<'src, char>>> {
 
-    for input in inputs {
-        println!("尝试解析: {:?}", input);
-        match quoted_path_parser().parse(input) {
-            Ok(segment) => println!("  -> 成功: {:?}\n", segment),
-            Err(e) => println!("  -> 失败: {:?}\n", e),
-        }
-    }
-}
-
-// 为了在开发时方便运行 `parser_main`，可以将其在 `main.rs` 或此处调用
-// 目前仅作为函数存在，等待被集成到 `NasParser::parse` 中
+//     let path_ident = choice((
+        
+//     ));
+// }
