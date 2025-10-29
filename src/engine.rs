@@ -2,24 +2,24 @@
 
 use crate::ast::{Path, Statement, Value as AstValue};
 use crate::error::{NasError, Result};
-use crate::value::Value as EngineValue;
+use serde_json::Value as JsonValue;
 
 /// NAS 引擎，负责执行解析后的 AST。
 pub struct NasEngine {
     /// 引擎的内部状态，即 `__nas__` 之外的根状态。
-    state: EngineValue,
+    state: JsonValue,
 }
 
 impl NasEngine {
     /// 创建一个具有新空状态的引擎实例。
     pub fn new() -> Self {
         Self {
-            state: EngineValue::object(),
+            state: JsonValue::Object(serde_json::Map::new()),
         }
     }
 
     /// 获取当前状态的不可变引用。
-    pub fn state(&self) -> &EngineValue {
+    pub fn state(&self) -> &JsonValue {
         &self.state
     }
 
@@ -35,8 +35,9 @@ impl NasEngine {
     fn execute_statement(&mut self, statement: &Statement) -> Result<()> {
         match statement {
             Statement::Assignment { path, value, .. } => {
-                let engine_value = ast_value_to_engine_value(value);
-                self.set_at_path(path, engine_value);
+                // 使用辅助函数将 AST 转换为 JSON 值
+                let json_value = ast_value_to_json_value(value);
+                self.set_at_path(path, json_value);
             }
             Statement::Add { path, value, .. } => {
                 // TODO: 实现 `+=` 逻辑
@@ -60,42 +61,40 @@ impl NasEngine {
     }
 
     /// 在给定路径上设置一个值。如果路径中的中间对象不存在，则会自动创建。
-    fn set_at_path(&mut self, path: &Path, new_value: EngineValue) {
+    fn set_at_path(&mut self, path: &Path, new_value: JsonValue) {
         if path.is_empty() {
-            // 如果路径为空，则替换整个根状态（在当前设计中不太可能发生）
-            // 但可以作为一种防御性编程
             self.state = new_value;
             return;
         }
 
-        let mut current = &mut self.state.0;
+        let mut current = &mut self.state;
         
         // 遍历除了最后一个键之外的所有键，以确保路径存在
         for key in &path[..path.len() - 1] {
             if !current.is_object() {
-                *current = EngineValue::object().0;
+                *current = JsonValue::Object(serde_json::Map::new());
             }
             current = current
                 .as_object_mut()
                 .unwrap()
                 .entry(key.clone())
-                .or_insert_with(|| EngineValue::object().0);
+                .or_insert_with(|| JsonValue::Object(serde_json::Map::new()));
         }
         
         // 获取最后一个键并设置值
         let final_key = path.last().unwrap();
         if let Some(obj) = current.as_object_mut() {
-            obj.insert(final_key.clone(), new_value.0);
+            obj.insert(final_key.clone(), new_value);
         }
     }
 }
 
-/// 辅助函数：将 AST 中的 `Value` 转换为引擎内部使用的 `Value`。
-fn ast_value_to_engine_value(ast_val: &AstValue) -> EngineValue {
+/// 辅助函数：将 AST 中的 `Value` 转换为引擎内部使用的 `JsonValue`。
+fn ast_value_to_json_value(ast_val: &AstValue) -> JsonValue {
     match ast_val {
-        AstValue::String(s) => EngineValue(serde_json::Value::String(s.clone())),
-        AstValue::Number(n) => EngineValue(serde_json::Value::Number(serde_json::Number::from_f64(*n).unwrap())),
-        AstValue::Boolean(b) => EngineValue(serde_json::Value::Bool(*b)),
-        AstValue::Null => EngineValue(serde_json::Value::Null),
+        AstValue::String(s) => JsonValue::String(s.clone()),
+        AstValue::Number(n) => JsonValue::Number(serde_json::Number::from_f64(*n).unwrap()),
+        AstValue::Boolean(b) => JsonValue::Bool(*b),
+        AstValue::Null => JsonValue::Null,
     }
 }
