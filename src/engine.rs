@@ -1,6 +1,6 @@
 //! NAS 引擎的核心执行逻辑。
 
-use crate::ast::{Path, Statement, Value as AstValue};
+use crate::ast::{Path, Statement};
 use crate::error::{NasError, Result};
 use serde_json::Value as JsonValue;
 
@@ -35,9 +35,10 @@ impl NasEngine {
     fn execute_statement(&mut self, statement: &Statement) -> Result<()> {
         match statement {
             Statement::Assignment { path, value, .. } => {
-                // 使用辅助函数将 AST 转换为 JSON 值
-                let json_value = ast_value_to_json_value(value);
-                self.set_at_path(path, json_value);
+                // TODO: 实现赋值逻辑。
+                // 这需要将 AST 中的 `Value` 转换为 `serde_json::Value`。
+                // 转换逻辑应该与将来为 `ast::Value` 实现的 `Into<serde_json::Value>` trait 一致。
+                println!("提示: 赋值逻辑尚未实现。路径: {:?}, 值: {:?}", path, value);
             }
             Statement::Add { path, value, .. } => {
                 // TODO: 实现 `+=` 逻辑
@@ -86,15 +87,5 @@ impl NasEngine {
         if let Some(obj) = current.as_object_mut() {
             obj.insert(final_key.clone(), new_value);
         }
-    }
-}
-
-/// 辅助函数：将 AST 中的 `Value` 转换为引擎内部使用的 `JsonValue`。
-fn ast_value_to_json_value(ast_val: &AstValue) -> JsonValue {
-    match ast_val {
-        AstValue::String(s) => JsonValue::String(s.clone()),
-        AstValue::Number(n) => JsonValue::Number(serde_json::Number::from_f64(*n).unwrap()),
-        AstValue::Boolean(b) => JsonValue::Bool(*b),
-        AstValue::Null => JsonValue::Null,
     }
 }
