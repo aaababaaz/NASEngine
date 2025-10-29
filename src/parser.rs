@@ -24,19 +24,20 @@ impl NasParser {
     }
 }
 
-                                                                                                                                                                                                                                                                                                                     
-/// 解析一个带引号的字符串路径段。                                                                                                                                                                                                                                                                                           
-pub fn quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {                                                                                                                                                                                                                                              
-    just('"')                                                                                                                                                                                                                                                                                                                
-        .ignore_then(none_of('"').repeated().collect::<String>())                                                                                                                                                                                                                                                            
-        .then_ignore(just('"'))                                                                                                                                                                                                                                                                                              
-        .map_with(|text, e| PathSegment(text, e.span()))                                                                                                                                                                                                                                                                 
+/// 解析一个带双引号的字符串路径段。
+pub fn quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {
+    just('"')
+        .ignore_then(none_of('"').repeated().collect::<String>())
+        .then_ignore(just('"'))
+        .map_with(|text, e| PathSegment(text, e.span()))
         .labelled("a quoted path segment")
-}                                             
+}
 
-// fn parser_main<'src>() -> impl Parser<'src, &'src str, Result<Vec<Statement>, Vec<NasError>>, extra::Err<Rich<'src, char>>> {
-
-//     let path_ident = choice((
-        
-//     ));
-// }
+/// 解析一个带单引号的字符串路径段。
+pub fn single_quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {
+    just('\'')
+        .ignore_then(none_of('\'').repeated().collect::<String>())
+        .then_ignore(just('\''))
+        .map_with(|text, e| PathSegment(text, e.span()))
+        .labelled("a single-quoted path segment")
+}
