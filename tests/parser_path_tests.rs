@@ -21,9 +21,9 @@ fn test_quoted_path_parser_success_cases() {
     for (input, expected_text) in test_cases {
         let result = parser.parse(input);
         
-        // 修复: 使用 `into_output_results()` 一次性获取输出和标准 Result
-        let (output, parse_result) = result.into_output_results();
-        assert!(parse_result.is_ok(), "Expected parser to succeed for input: {}, errors: {:?}", input, parse_result.unwrap_err());
+        // 修复: 使用 into_output() 获取解析结果，它返回 Option<T>
+        let output = result.into_output();
+        assert!(output.is_some(), "Expected parser to succeed for input: {}", input);
         
         let PathSegment(text, span) = output.unwrap();
         assert_eq!(text, expected_text, "Parsed text does not match for input: {}", input);
@@ -48,10 +48,9 @@ fn test_quoted_path_parser_failure_cases() {
 
     for input in test_cases {
         let result = parser.parse(input);
-        // 修复: 使用 `into_output_results()` 一次性获取输出和标准 Result
-        let (output, parse_result) = result.into_output_results();
-        assert!(parse_result.is_err(), "Expected parser to fail for input: {}", input);
-        assert!(output.is_none(), "Expected no output for failed parse on input: {}", input);
+        // 修复: 使用 into_output() 获取解析结果，失败时应为 None
+        let output = result.into_output();
+        assert!(output.is_none(), "Expected parser to fail for input: {}", input);
     }
 }
 
