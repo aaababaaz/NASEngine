@@ -157,46 +157,46 @@ fn test_path_parser_failure_cases() {
 
 // 注意：这个测试会暂时失败，因为 `path_part_parser` 还不是 `pub` 的。
 // 我们将在 `parser.rs` 中实现它后，这个测试就会通过。
-//
-// use nas_engine::parser::path_part_parser;
-//
-// #[test]
-// fn test_path_part_parser_success_cases() {
-//     let parser = path_part_parser();
-//
-//     let test_cases = vec![
-//         ("角色", "角色"),
-//         ("大大 阿秋", "大大 阿秋"),
-//         ("items", "items"),
-//         ("_private_var", "_private_var"),
-//         ("with-dash", "with-dash"),
-//     ];
-//
-//     for (input, expected_text) in test_cases {
-//         let result = parser.parse(input);
-//         assert!(result.into_result().is_ok(), "Expected parser to succeed for input: {}", input);
-//
-//         let PathSegment(text, span) = result.into_output().unwrap();
-//         assert_eq!(text, expected_text, "Parsed text does not match for input: {}", input);
-//         assert_eq!(span.start, 0, "Span start should be 0 for input: {}", input);
-//         assert_eq!(span.end, input.len(), "Span end should match input length for: {}", input);
-//     }
-// }
-//
-// #[test]
-// fn test_path_part_parser_failure_cases() {
-//     let parser = path_part_parser();
-//
-//     let test_cases = vec![
-//         ".",                  // 点号是分隔符
-//         "=",                  // 等号是操作符
-//         " ",                  // 空格是分隔符
-//         "",                   // 空输入
-//         "\"角色\"",           // 带引号的应该由另一个解析器处理
-//     ];
-//
-//     for input in test_cases {
-//         let result = parser.parse(input);
-//         assert!(result.into_result().is_err(), "Expected parser to fail for input: {}", input);
-//     }
-// }
+
+use nas_engine::parser::path_part_parser;
+
+#[test]
+fn test_path_part_parser_success_cases() {
+    let parser = path_part_parser();
+
+    let test_cases = vec![
+        ("角色", "角色"),
+        ("大大 阿秋", "大大 阿秋"),
+        ("items", "items"),
+        ("_private_var", "_private_var"),
+        ("with-dash", "with-dash"),
+    ];
+
+    for (input, expected_text) in test_cases {
+        let result = parser.parse(input);
+        assert!(result.into_result().is_ok(), "Expected parser to succeed for input: {}", input);
+
+        let PathSegment(text, span) = result.into_output().unwrap();
+        assert_eq!(text, expected_text, "Parsed text does not match for input: {}", input);
+        assert_eq!(span.start, 0, "Span start should be 0 for input: {}", input);
+        assert_eq!(span.end, input.len(), "Span end should match input length for: {}", input);
+    }
+}
+
+#[test]
+fn test_path_part_parser_failure_cases() {
+    let parser = path_part_parser();
+
+    let test_cases = vec![
+        ".",                  // 点号是分隔符
+        "=",                  // 等号是操作符
+        " ",                  // 空格是分隔符
+        "",                   // 空输入
+        "\"角色\"",           // 带引号的应该由另一个解析器处理
+    ];
+
+    for input in test_cases {
+        let result = parser.parse(input);
+        assert!(result.into_result().is_err(), "Expected parser to fail for input: {}", input);
+    }
+}
