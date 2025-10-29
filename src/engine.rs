@@ -1,7 +1,7 @@
 //! NAS 引擎的核心执行逻辑。
 
-use crate::ast::Statement;
-use crate::error::Result; // 移除未使用的 NasError 导入
+use crate::ast::{PathSegment, Statement};
+use crate::error::Result;
 use serde_json::Value as JsonValue;
 
 /// NAS 引擎，负责执行解析后的 AST。
@@ -31,7 +31,7 @@ impl NasEngine {
         Ok(())
     }
 
-    /// 执行单个语句。
+    /// ��行单个语句。
     fn execute_statement(&mut self, statement: &Statement) -> Result<()> {
         match statement {
             Statement::Assignment { path, value, .. } => {
@@ -64,7 +64,10 @@ impl NasEngine {
     /// 在给定路径上设置一个值。如果路径中的中间对象不存在，则会自动创建。
     #[allow(dead_code)] // 暂时允许此未使用代码，因为实现被标记为 TODO
     fn set_at_path(&mut self, path: &crate::ast::Path, new_value: JsonValue) {
-        if path.is_empty() {
+        // 修复: 从 `path` 元组中解构出 `segments` 和 `_span`
+        let (segments, _span) = path;
+
+        if segments.is_empty() {
             self.state = new_value;
             return;
         }
@@ -72,7 +75,10 @@ impl NasEngine {
         let mut current = &mut self.state;
         
         // 遍历除了最后一个键之外的所有键，以确保路径存在
-        for key in &path[..path.len() - 1] {
+        // 修复: 遍历 `segments` 而不是 `path`
+        for segment in &segments[..segments.len() - 1] {
+            // 修复: 使用 `segment.0` 获取 `PathSegment` 中的 `String`
+            let key = &segment.0;
             if !current.is_object() {
                 *current = JsonValue::Object(serde_json::Map::new());
             }
@@ -84,7 +90,8 @@ impl NasEngine {
         }
         
         // 获取最后一个键并设置值
-        let final_key = path.last().unwrap();
+        // 修复: 使用 `segments.last().unwrap().0` 获取最后一个段的 `String`
+        let final_key = &segments.last().unwrap().0;
         if let Some(obj) = current.as_object_mut() {
             obj.insert(final_key.clone(), new_value);
         }
