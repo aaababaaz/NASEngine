@@ -7,9 +7,16 @@
 // 您可以根据需要替换它，例如 `SimpleSpan` 或自定义类型。
 pub type Span = std::ops::Range<usize>;
 
+/// 一个路径段，可以是标识符或带引号的字符串。
+/// 我们统一用 `String` 来表示，以简化模型。
+/// `角色` -> `PathSegment("角色".to_string())`
+/// `"大大 阿秋"` -> `PathSegment("大大 阿秋".to_string())`
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathSegment(pub String);
+
 /// 一个已解析的路径，表示为一系列的键/段。
 /// 例如 `角色.乌鸦.生命值` 会被解析为 `vec!["角色", "乌鸦", "生命值"]`。
-pub type Path = Vec<String>;
+pub type Path = Vec<PathSegment>;
 
 /// 一条完整的 NAS 语句。
 #[derive(Debug, Clone, PartialEq)]
