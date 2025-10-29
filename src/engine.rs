@@ -1,7 +1,7 @@
 //! NAS 引擎的核心执行逻辑。
 
-use crate::ast::{Path, Statement};
-use crate::error::{NasError, Result};
+use crate::ast::Statement;
+use crate::error::Result; // 移除未使用的 NasError 导入
 use serde_json::Value as JsonValue;
 
 /// NAS 引擎，负责执行解析后的 AST。
@@ -62,7 +62,8 @@ impl NasEngine {
     }
 
     /// 在给定路径上设置一个值。如果路径中的中间对象不存在，则会自动创建。
-    fn set_at_path(&mut self, path: &Path, new_value: JsonValue) {
+    #[allow(dead_code)] // 暂时允许此未使用代码，因为实现被标记为 TODO
+    fn set_at_path(&mut self, path: &crate::ast::Path, new_value: JsonValue) {
         if path.is_empty() {
             self.state = new_value;
             return;
@@ -87,5 +88,5 @@ impl NasEngine {
         if let Some(obj) = current.as_object_mut() {
             obj.insert(final_key.clone(), new_value);
         }
-        }
+    }
 }

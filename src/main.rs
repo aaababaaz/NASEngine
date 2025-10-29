@@ -43,7 +43,8 @@ fn main() {
     // 6. 打印引擎的最终状态
     println!("\n--- 最终状态 ---");
     // 使用 serde_json 的 to_string_pretty 以获得更好的可读性
-    match serde_json::to_string_pretty(&engine.state().0) {
+    // 修复: engine.state() 直接返回 &serde_json::Value，无需再访问 .0
+    match serde_json::to_string_pretty(&engine.state()) {
         Ok(json) => println!("{}", json),
         Err(e) => eprintln!("无法序列化状态: {}", e),
     }

@@ -2,7 +2,7 @@
 //!
 //! 具体的解析逻辑将由您使用 `chumsky` 在此处实现。
 
-use crate::ast::{Path, Statement};
+use crate::ast::Statement;
 use crate::error::{NasError, Result};
 
 /// NAS 解析器结构体。
