@@ -1,7 +1,7 @@
 //! NAS 引擎的核心执行逻辑。
 
 use crate::ast::Statement;
-use crate::error::{NasError, Result};
+use crate::error::Result; // 移除未使用的 NasError
 use crate::value::Value as EngineValue;
 
 /// NAS 引擎，负责执行解析后的 AST。

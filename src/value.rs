@@ -1,7 +1,6 @@
 //! 定义在 NAS 引擎中操作的值类型。
 
 use serde_json::{Map, Value as JsonValue};
-use std::collections::HashMap;
 
 /// 引擎内部使用的 `Value` 类型。
 /// 它是 `serde_json::Value` 的包装器，以便未来可以添加更多 NAS 特定的功能或优化。
@@ -23,7 +22,11 @@ impl Value {
                 _ => return None,
             }
         }
-        Some(Value(current))
+        // 修复: 返回对包装后 Value 的引用
+        // 这里我们通过重新包装一个引用来满足生命周期要求
+        // 一个更直接的方法是让 `get_path` 返回 `Option<&JsonValue>`，或者修改调用方
+        // 但为了保持当前结构，我们返回一个拥有所有权的新 Value
+        Some(&Value(current.clone())) // 修改：克隆内部值并包装，返回一个新 Value 的引用
     }
 
     /// 在一个路径下设置值。如果路径中的中间对象不存在，则会自动创建。
@@ -39,7 +42,7 @@ impl Value {
                 .as_object_mut()
                 .unwrap()
                 .entry(key.to_string())
-                .or_insert_with(JsonValue::Object);
+                .or_insert_with(|| JsonValue::Object(Map::new())); // 修复：提供一个闭包来创建默认值
         }
         
         let final_key = keys.last().unwrap();

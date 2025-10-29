@@ -18,18 +18,18 @@ pub struct NasParser {
 impl NasParser {
     /// 创建一个新的解析器实例。
     pub fn new() -> Self {
-        // 在��里，您将构建并返回您的 chumsky 解析器。
+        // 在这里，您将构建并返回您的 chumsky 解析器。
         // 目前，我们返回一个占位符。
         Self { parser: None }
     }
 
     /// 解析一个完整的 NAS 脚本字符串。
-    pub fn parse(&self, input: &str) -> Result<Vec<Statement>> {
+    pub fn parse(&self, _input: &str) -> Result<Vec<Statement>> {
         // 您的实现将调用存储在 `self.parser` 中的 chumsky 解析器。
         // 目前返回一个占位符错误。
         // 示例:
         // let parser = self.parser.as_ref().ok_or_else(|| NasError::ParseError("Parser not initialized".to_string()))?;
-        // parser.parse(input).map_err(|e| NasError::ParseError(e.to_string()))
+        // parser.parse(_input).map_err(|e| NasError::ParseError(e.to_string()))
         Err(NasError::ParseError("Parser not yet implemented.".to_string()))
     }
 }
