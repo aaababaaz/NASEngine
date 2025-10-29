@@ -1,6 +1,6 @@
 //! NAS 引擎的核心执行逻辑。
 
-use crate::ast::{PathSegment, Statement};
+use crate::ast::Statement;
 use crate::error::Result;
 use serde_json::Value as JsonValue;
 
