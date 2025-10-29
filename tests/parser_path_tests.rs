@@ -20,10 +20,12 @@ fn test_quoted_path_parser_success_cases() {
 
     for (input, expected_text) in test_cases {
         let result = parser.parse(input);
-        // 修复: 使用 into_result() 将 ParseResult 转换为标准 Result
-        assert!(result.into_result().is_ok(), "Expected parser to succeed for input: {}", input);
         
-        let PathSegment(text, span) = result.into_output().unwrap();
+        // 修复: 使用 `into_output_results()` 一次性获取输出和标准 Result
+        let (output, parse_result) = result.into_output_results();
+        assert!(parse_result.is_ok(), "Expected parser to succeed for input: {}, errors: {:?}", input, parse_result.unwrap_err());
+        
+        let PathSegment(text, span) = output.unwrap();
         assert_eq!(text, expected_text, "Parsed text does not match for input: {}", input);
         assert_eq!(span.start, 0, "Span start should be 0 for input: {}", input);
         assert_eq!(span.end, input.len(), "Span end should match input length for: {}", input);
@@ -46,8 +48,10 @@ fn test_quoted_path_parser_failure_cases() {
 
     for input in test_cases {
         let result = parser.parse(input);
-        // 修复: 使用 into_result() 将 ParseResult 转换为标准 Result
-        assert!(result.into_result().is_err(), "Expected parser to fail for input: {}", input);
+        // 修复: 使用 `into_output_results()` 一次性获取输出和标准 Result
+        let (output, parse_result) = result.into_output_results();
+        assert!(parse_result.is_err(), "Expected parser to fail for input: {}", input);
+        assert!(output.is_none(), "Expected no output for failed parse on input: {}", input);
     }
 }
 
