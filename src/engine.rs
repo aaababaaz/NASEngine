@@ -87,5 +87,5 @@ impl NasEngine {
         if let Some(obj) = current.as_object_mut() {
             obj.insert(final_key.clone(), new_value);
         }
-    }
+        }
 }
