@@ -43,9 +43,10 @@ pub fn single_quoted_path_parser<'src>() -> impl Parser<'src, &'src str, PathSeg
 }
 
 /// 解析一个不带引号的路径段。
-/// 它会一直消耗字符，直到遇到一个路径结束符。
+/// 它会一直消耗字符，直到遇到路径分隔符 `.` 或语句的结尾。
 pub fn path_part_parser<'src>() -> impl Parser<'src, &'src str, PathSegment, extra::Err<Rich<'src, char>>> {
-    none_of(".=+-:\n\r\t[]\"")
+    // 修正: 一个路径段由一个或多个非点号的字符组成
+    none_of('.')
         .repeated()
         .at_least(1)
         .collect::<String>()
