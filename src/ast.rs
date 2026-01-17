@@ -1,64 +1,78 @@
 //! 定义 NAS 的抽象语法树 (AST)。
+//!
+//! v1.3: 引入 Zero-copy 设计 (Cow)。
 
-// 直接使用 chumsky 的 Span 类型，不再转换
 use chumsky::span::SimpleSpan;
+use std::borrow::Cow;
+
+// 直接使用 chumsky 的 Span 类型
 pub type Span = SimpleSpan;
 
-/// 一个路径段，可以是标识符或带引号的字符串。
-/// 我们统一用 `String` 来表示，以简化模型。
-/// `角色` -> `PathSegment("角色".to_string(), span)`
-/// `"大大 阿秋"` -> `PathSegment("大大 阿秋".to_string(), span)`
 #[derive(Debug, Clone, PartialEq)]
-pub struct PathSegment(pub String, pub Span);
+pub struct Spanned<T> {
+    pub value: T,
+    pub span: Span,
+}
 
-/// 一个已解析的路径，表示为一系列的键/段。
-/// 例如 `角色.乌鸦.生命值` 会被解析为 `vec!["角色", "乌鸦", "生命值"]`。
-pub type Path = (Vec<PathSegment>, Span);
+impl<T> Spanned<T> {
+    pub fn new(value: T, span: Span) -> Self {
+        Self { value, span }
+    }
+}
+
+/// 赋值操作符
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssignOp {
+    Assign,    // =
+    AddAssign, // +=
+    SubAssign, // -=
+}
+
+/// 一个路径段，可以是标识符、带引号的字符串或索引。
+/// 使用 Cow<'a, str> 实现尽可能的零拷贝。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PathSegment<'a> {
+    Ident(Cow<'a, str>),
+    Quoted(Cow<'a, str>),
+    Index(usize),
+    Bracketed(Cow<'a, str>),
+}
+
+/// 一个已解析的路径。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Path<'a> {
+    pub absolute: bool, // 是否以 . 开头
+    pub segments: Vec<Spanned<PathSegment<'a>>>,
+}
+
+/// 一个值，可以是字符串、数字、布尔值或 null，也可以是对象或数组。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value<'a> {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(Cow<'a, str>),
+    Array(Vec<Spanned<Value<'a>>>),
+    Object(Vec<(Cow<'a, str>, Spanned<Value<'a>>)>),
+}
 
 /// 一条完整的 NAS 语句。
 #[derive(Debug, Clone, PartialEq)]
-pub enum Statement {
-    /// 赋值操作: `path = value`
+pub enum Statement<'a> {
+    /// 赋值操作: `path = value`, `path += value`, `path -= value`
     Assignment {
-        /// 目标路径，例如 `vec!["角色", "乌鸦", "生命值"]`
-        path: Path,
-        /// 要赋予的值
-        value: Value,
-        /// 源代码中的位置信息
-        span: Span,
-    },
-    /// 增加操作: `path += value`
-    Add {
-        path: Path,
-        value: Value,
-        span: Span,
-    },
-    /// 减少操作: `path -= value`
-    Subtract {
-        path: Path,
-        value: Value,
-        span: Span,
+        path: Spanned<Path<'a>>,
+        op: AssignOp,
+        value: Spanned<Value<'a>>,
+        comment: Option<String>,
     },
     /// 上下文块: `path: { ... statements ... }`
-    ContextBlock {
-        /// 块的路径
-        path: Path,
-        /// 块内的所有语句
-        statements: Vec<Statement>,
-        span: Span,
+    Block {
+        path: Spanned<Path<'a>>,
+        statements: Vec<Spanned<Statement<'a>>>,
+        comment: Option<String>,
     },
-    /// 注释: `// comment`
-    Comment {
-        content: String,
-        span: Span,
-    },
+    /// 注释
+    Comment(String),
 }
-
-/// 一个值，可以是字符串、数字、布尔值或 `null`。
-#[derive(Debug, Clone, PartialEq)]
-pub enum Value {
-    String(String, Span),
-    Number(f64, Span), // NAS 中的数字默认为浮点数
-    Boolean(bool, Span),
-    Null(Span),
-}
+        

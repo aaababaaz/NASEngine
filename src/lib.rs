@@ -1,5 +1,5 @@
 //! NAS (Natural Action Syntax) Engine
-//! 
+//!
 //! 一个用于解析和执行自然动作语法的Rust库。
 
 pub mod ast;

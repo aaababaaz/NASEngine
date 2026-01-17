@@ -1,0 +1,124 @@
+我想解析这几种模式：
+```
+__nas__.schema.user:
+  // 用户扩展结构
+  __attr.type = "object"  // → user.__attr
+  __attr.constraint = "required"
+  __attr.description = "用户数据：扩展角色\n包括装备属性"
+
+  name.__attr.type = "string"  // → user.name.__attr
+  name.__attr.constraint = "required"
+  name.__attr.description = "角色显示名称"
+
+  level.__attr.type = "number"  // → user.level.__attr
+  level.__attr.constraint = "required"
+  level.__attr.description = "角色等级：影响能力\n从1递增"
+
+  // 嵌套装备（子块 equip: → user.equip）
+  equip:
+    __attr.type = "object"  // → user.equip.__attr
+    __attr.constraint = ""
+    __attr.description = "装备：武器义体\n可选自定义"
+
+    weapon.__attr.type = "string"  // → user.equip.weapon.__attr
+    weapon.__attr.constraint = "required"
+    weapon.__attr.description = "主要武器"
+
+    armor.__attr.type = "any"  // → user.equip.armor.__attr
+    armor.__attr.constraint = ""
+    armor.__attr.description = "防护：字符串或对象\n动态扩展值"
+
+    // 多层义体（嵌套 body: → user.equip.body）
+    body:
+      __attr.type = "object"  // → user.equip.body.__attr
+      __attr.constraint = "required"
+      __attr.description = "义体：手臂腿部\n增强"
+
+      arm.__attr.type = "string"  // → user.equip.body.arm.__attr
+      arm.__attr.constraint = ""
+      arm.__attr.description = "手臂类型"
+
+      leg.__attr.type = "string"  // → user.equip.body.leg.__attr
+      leg.__attr.constraint = "required"
+      leg.__attr.description = "腿部：影响移动\n必须初始化"
+
+  // 并行属性（子块 attr: → user.attr）
+  attr:
+    __attr.type = "object"  // → user.attr.__attr
+    __attr.constraint = ""
+    __attr.description = "属性：力量敏捷\n定义模块"
+
+    strength.__attr.type = "number"  // → user.attr.strength.__attr
+    strength.__attr.constraint = "required"
+
+    agility.__attr.type = "any"  // → user.attr.agility.__attr
+    agility.__attr.constraint = ""
+    agility.__attr.description = "敏捷：数值或数组\n灵活 [数值, 修饰]"
+
+  // 动态备注（相对 user.note.__attr）
+  note.__attr.type = "string"
+  note.__attr.constraint = ""
+
+// 操作
+user:
+  name = "user"
+
+  level = 1
+
+  .equip.weapon = "枪"  // required ok (user.equip.weapon)
+
+  .equip.armor = {"type": "强化", "val": 50}  // any ok
+
+  .equip.body.arm = "刀"  // optional ok
+
+  .equip.body.leg = "推进"  // required ok
+
+  .attr.strength = 15
+
+  .attr.agility = [10, 20]  // any ok
+
+  note = null
+
+  // 动态索引
+  .equip.access[0] = "镜"  // fallback [0] any ok (equip object)
+
+  .attr.strength += 5  // number ok
+
+
+"abc"."cde"."def" = 0
+"abc".cd.'def' = 0
+abcr.cd.'def' = 0 # 注译
+abczr.cd.zdef=0 // 注译
+abczr.cd.zdefg -= 0
+abczr.cd.zdefg += 0
+# 注译1
+// 注译2
+a哦哦zr.c啊啊 d.zd给 efg += 0 // ["a哦哦zr", “c啊啊 d”，“zd给 efg”]  
+NPC角色.阿狗.生命值 -= 1
+NPC角色.阿狗.姓名 = “阿狗"
+NPC角色.'阿狗'."物品" = ["书", "布"]
+"NPC角色".'阿狗'.物品.0 = "绷带" // ["绷带", "布"]
+'NPC角色'.阿狗.物品[1] = "药水" // ["绷带", "药水"]
+'NPC角色'.阿狗.物品 += "数学书" // ["绷带", "药水", "数学书"]
+NPC角色.阿狗.物品 -= "绷带" // ["药水", "数学书"]
+["NPC角色"]["阿狗"]["魔力值"] = 200
+NPC角色.阿狗.特殊物品."魔力水晶（富含3.1415单位魔力）" = 1 // 注意 `3.1415` 的 `.`
+NPC角色.阿狗.特殊物品["魔力水晶2（富含512.384单位魔力）"] = 1 
+NPC角色.阿棒 大大.生命值 += 100 // ["NPC角色", "阿棒 大大", "生命值"]
+NPC角色.阿棒 大大.生命值 = null // ["NPC角色", "阿棒 大大", "生命值"]
+NPC角色.理想1+1.生命值 = 100  // ["NPC角色", "理想1+1", "生命值"]
+NPC角色.理想6-1.生命值 = 200 // ["NPC角色", "理想6-1", "生命值"]
+NPC角色.神圣#光辉.生命值 = 300 // ["NPC角色", "神圣#光辉", "生命值"]
+NPC角色.神圣//光辉.生命值 = 300 // ["NPC角色", "神圣//光辉", "生命值"]
+// 初始化角色状态
+角色.乌鸦:
+  .生命值 = 100  // 设置初始值，验证 number
+  .经验 += 50    // 增加经验，number 匹配
+
+角色.乌鸦.携带物品[0] = "包"  
+
+
+```
+的话，这种 chumsky parser 要怎么写？以及你所解析的tokens segment需要自底到上的携带SimpleSpan。另外其注译的内容也是需要被解析出来的； 其中 `NPC角色.阿棒 大大.生命值` 是合法语法，强制 `"阿棒 大大"` 的做法在这个DSL或数据描述语言中，是不正确的。
+其中 `__nas__.schema` 作为特例处理也是不正确的，这是路径解析的一部分，如果行使特化处理则是你Parser的设计问题，那是不可接受的。
+以及语句后注译，或者user块内写入注译，又或者嵌套上下文块，这都是必须做到一个泛化设计。不要误会，上下文块内永远是相对路径。
