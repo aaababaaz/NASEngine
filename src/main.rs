@@ -1,11 +1,11 @@
 //! 主程序入口，用于演示 `nas_engine` 的功能。
-//! v1.3: 展示 Schema 验证、数组操作和上下文块 (缩进敏感解析)。
+//! v1.4: 使用无状态 API (`execute`) 和统一报告生成器 (`create_report`)。
 
-use nas_engine::{NasEngine, NasParser};
+use nas_engine::{execute, ExecutionInput, State, create_report};
 
 fn main() {
     // 1. 创建一个 NAS 脚本字符串
-    // 使用左对齐字符串以配合 trim() 逻辑
+    // 使用左对齐字符串以配合 trim() 逻辑 (虽然 parser 现已支持 indentation 处理)
     let nas_script = r#"
 // --- 定义 Schema (元数据) ---
 __nas__.schema.user:
@@ -43,38 +43,29 @@ user.inventory += "Ammo"
 
 // 使用数组索引点号语法 (v1.3)
 user.inventory.0 = "Advanced Medkit"
+
+// 尝试非法操作 (用于演示错误报告)
+// user.id = "modified" // 取消注释以查看 Const Error
+// user.stats.hp = "low" // 取消注释以查看 Type Error
 "#;
 
     println!("--- NAS 脚本 ---");
     println!("{}", nas_script);
     println!("-----------------");
 
-    let parser = NasParser::new();
-
-    let ast = match parser.parse(nas_script) {
-        Ok(ast) => {
-            println!("✅ 解析成功! ({} 条语句)", ast.len());
-            ast
-        }
-        Err(e) => {
-            eprintln!("❌ 解析失败: {}", e);
-            return;
-        }
+    // 2. 准备执行上下文 (无状态)
+    let initial_state = State::new();
+    let input = ExecutionInput {
+        script: nas_script.to_string(),
+        initial_state,
     };
 
-    let mut engine = NasEngine::new();
+    // 3. 执行
+    let output = execute(input);
 
-    match engine.execute(&ast) {
-        Ok(_) => println!("\n✅ 执行成功!"),
-        Err(e) => {
-            eprintln!("\n❌ 执行失败: {}", e);
-        }
-    }
+    // 4. 生成统一报告 (Trace + Error + State with JSONC)
+    // 这是一个对 LLM 极其友好的反馈格式
+    let report = create_report(&output, nas_script);
 
-    println!("\n--- 最终状态 (State) ---");
-    match serde_json::to_string_pretty(engine.state()) {
-        Ok(json) => println!("{}", json),
-        Err(e) => eprintln!("无法序列化状态: {}", e),
-    }
+    println!("\n{}", report);
 }
-        

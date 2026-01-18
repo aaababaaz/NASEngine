@@ -7,7 +7,8 @@ use crate::token::{Token, Span};
 use crate::lexer::lex;
 use chumsky::{prelude::*, extra, input::{Stream, ValueInput, MapExtra}};
 use std::borrow::Cow;
-use ariadne::{Report, ReportKind, Label, Source, Color};
+use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
+use ariadne::Source;
 
 pub struct NasParser;
 
@@ -16,38 +17,45 @@ impl NasParser {
         Self
     }
 
-    pub fn parse<'a>(&self, input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, crate::error::NasError> {
-        let tokens = lex(input)?;
-        let len = input.len();
-        let eoi = SimpleSpan::new(len, len);
-
-        let stream = Stream::from_iter(tokens.into_iter())
-            .map(eoi, |(t, s)| (t, s));
-
-        let result = parser().parse(stream);
-
-        result.into_result().map_err(|errs: Vec<Rich<Token, Span>>| {
-            let mut report_msg = String::new();
-
-            for e in errs {
-                let mut buf = Vec::new();
-                Report::build(ReportKind::Error, "input", e.span().start)
-                    .with_message(e.to_string())
-                    .with_label(
-                        Label::new(("input", e.span().into_range()))
-                            .with_message(e.reason().to_string())
-                            .with_color(Color::Red),
-                    )
-                    .finish()
-                    .write(("input", Source::from(input)), &mut buf)
-                    .unwrap();
-                report_msg.push_str(&String::from_utf8_lossy(&buf));
-                report_msg.push('\n');
-            }
-
-            crate::error::NasError::ParseError(report_msg)
-        })
+    pub fn parse<'a>(&self, input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
+        parse(input)
     }
+}
+
+pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
+    let tokens = lex(input)?;
+    let len = input.len();
+    let eoi = SimpleSpan::new(len, len);
+
+    let stream = Stream::from_iter(tokens.into_iter())
+        .map(eoi, |(t, s)| (t, s));
+
+    let result = parser().parse(stream);
+
+    result.into_result().map_err(|errs| {
+        let source = Source::from(input);
+        let violations = errs.into_iter().map(|e| {
+            let span = e.span();
+            let (line_idx, col_idx) = source.get_offset_line(span.start).map(|(_, l, c)| (l, c)).unwrap_or((0, 0));
+
+            // Extract the source line content safely
+            let source_line = input.lines().nth(line_idx).map(|s| s.to_string());
+
+            // Map Chumsky expected tokens to Evidence
+            let expected_desc = e.expected().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(", ");
+            let found_desc = e.found().map(|t| t.to_string()).unwrap_or_else(|| "EndOfInput".to_string());
+
+            ConstraintViolation {
+                expected: Evidence::Token(expected_desc),
+                found: Evidence::Token(found_desc),
+                context: Context::Parsing("Syntax Error".to_string()),
+                location: Location { line: line_idx + 1, column: col_idx + 1, offset: span.start },
+                source_line,
+                current_context: None,
+            }
+        }).collect();
+        NasError { violations }
+    })
 }
 
 type ParseErr<'a> = extra::Err<Rich<'a, Token<'a>, Span>>;
@@ -319,4 +327,3 @@ pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'
         .then_ignore(any().repeated())
         .parse(stream).into_result().map_err(|e| format!("{:?}", e))
 }
-        

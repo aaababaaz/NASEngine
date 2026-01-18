@@ -134,4 +134,3 @@ fn test_strict_multiline_comment_handling() {
         ]
     );
 }
-        

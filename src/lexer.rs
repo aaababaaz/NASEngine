@@ -5,6 +5,8 @@ use chumsky::prelude::*;
 use crate::token::{Token, Span};
 use chumsky::text::Char;
 use std::borrow::Cow;
+use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
+use ariadne::Source;
 
 // 原始 Token，包含空白和换行，用于后续缩进处理
 #[derive(Clone, Debug)]
@@ -107,9 +109,24 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
     .collect()
 }
 
-pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::NasError> {
+pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
     let raw = raw_lexer().parse(input).into_result()
-        .map_err(|e| crate::error::NasError::ParseError(format!("{:?}", e)))?;
+        .map_err(|errs| {
+            let source = Source::from(input);
+            let violations = errs.into_iter().map(|e| {
+                let span = e.span();
+                let (line, col) = source.get_offset_line(span.start).map(|(_, l, c)| (l + 1, c + 1)).unwrap_or((0, 0));
+                ConstraintViolation {
+                    expected: Evidence::Unknown,
+                    found: Evidence::Token(e.to_string()),
+                    context: Context::Parsing("Lexer".to_string()),
+                    location: Location { line, column: col, offset: span.start },
+                    source_line: None,
+                    current_context: None,
+                }
+            }).collect();
+            NasError { violations }
+        })?;
 
     let mut result = Vec::new();
     let mut indent_stack = vec![0];
@@ -153,7 +170,15 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
                     if *indent_stack.last().unwrap_or(&0) != indent {
-                         return Err(crate::error::NasError::ParseError(format!("Inconsistent indentation at {:?}", span)));
+                         // Indentation error
+                         return Err(NasError::single(ConstraintViolation {
+                             expected: Evidence::Unknown,
+                             found: Evidence::Token("Indent".to_string()),
+                             context: Context::Parsing("Indentation".to_string()),
+                             location: Location { line: 0, column: 0, offset: span.start },
+                             source_line: Some("Inconsistent indentation".to_string()),
+                             current_context: None,
+                         }));
                     }
                     current_line_has_content = true;
                 }
@@ -171,7 +196,14 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
                     if *indent_stack.last().unwrap_or(&0) != indent {
-                         return Err(crate::error::NasError::ParseError(format!("Inconsistent indentation at {:?}", span)));
+                         return Err(NasError::single(ConstraintViolation {
+                             expected: Evidence::Unknown,
+                             found: Evidence::Token("Indent".to_string()),
+                             context: Context::Parsing("Indentation".to_string()),
+                             location: Location { line: 0, column: 0, offset: span.start },
+                             source_line: Some("Inconsistent indentation".to_string()),
+                             current_context: None,
+                         }));
                     }
                     current_line_has_content = true;
                 }
@@ -196,4 +228,3 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
 
     Ok(result)
 }
-        

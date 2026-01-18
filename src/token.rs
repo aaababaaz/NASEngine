@@ -69,4 +69,3 @@ impl<'a> fmt::Display for Token<'a> {
         }
     }
 }
-        

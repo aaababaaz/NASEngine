@@ -9,9 +9,10 @@ pub mod lexer;
 pub mod parser;
 pub mod token;
 pub mod value;
+pub mod reporting;
 
-// 重新导出核心组件，方便库的使用者
-pub use engine::NasEngine;
+pub use engine::{execute, ExecutionInput, ExecutionOutput, State, StateDiff};
 pub use parser::NasParser;
 pub use value::Value;
-        
+pub use error::{NasError, ConstraintViolation, Evidence, SchemaType};
+pub use reporting::create_report;

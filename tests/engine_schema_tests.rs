@@ -1,60 +1,31 @@
-use nas_engine::engine::NasEngine;
-use nas_engine::parser::NasParser;
-use pretty_assertions::assert_eq;
+use nas_engine::{execute, ExecutionInput, State};
 
 #[test]
 fn test_schema_const_validation() {
-    let mut engine = NasEngine::new();
-    let parser = NasParser::new();
+    let state = State::new();
+    let script = "__nas__.schema.user.ID.__attr.constraint = \"const\"\nuser.ID = 123";
+    let out1 = execute(ExecutionInput { script: script.to_string(), initial_state: state });
+    let state1 = out1.final_state.unwrap();
 
-    // Use left-aligned string to avoid leading indentation tokens
-    let script = "__nas__.schema.user:\n    ID.__attr.constraint = \"const\"\n";
-
-    let ast = parser.parse(script).unwrap();
-    engine.execute(&ast).unwrap();
-
-    let script_init = "user.ID = 123";
-    let ast_init = parser.parse(script_init).unwrap();
-    engine.execute(&ast_init).unwrap();
-
-    let script_mod = "user.ID = 456";
-    let ast_mod = parser.parse(script_mod).unwrap();
-
-    // Should fail because const
-    assert!(engine.execute(&ast_mod).is_err());
+    let out2 = execute(ExecutionInput { script: "user.ID = 456".to_string(), initial_state: state1 });
+    assert!(out2.error.is_some());
 }
 
 #[test]
 fn test_schema_type_validation() {
-    let mut engine = NasEngine::new();
-    let parser = NasParser::new();
+    let state = State::new();
+    let script = "__nas__.schema.user.age.__attr.type = \"number\"\nuser.age = 10";
+    let out1 = execute(ExecutionInput { script: script.to_string(), initial_state: state });
+    let state1 = out1.final_state.unwrap();
 
-    let script = "__nas__.schema.user:\n    age.__attr.type = \"number\"\n";
-
-    let ast = parser.parse(script).unwrap();
-    engine.execute(&ast).unwrap();
-
-    let script_valid = "user.age = 10";
-    let ast_valid = parser.parse(script_valid).unwrap();
-    engine.execute(&ast_valid).unwrap();
-
-    // Fail: string to number
-    let script_fail = "user.age = \"ten\"";
-    let ast_fail = parser.parse(script_fail).unwrap();
-    assert!(engine.execute(&ast_fail).is_err());
+    let out2 = execute(ExecutionInput { script: "user.age = \"ten\"".to_string(), initial_state: state1 });
+    assert!(out2.error.is_some());
 }
 
 #[test]
 fn test_schema_structure_is_object() {
-    let mut engine = NasEngine::new();
-    let parser = NasParser::new();
-
-    let script = "__nas__.schema.data:\n    __attr.type = \"object\"\n";
-    let ast = parser.parse(script).unwrap();
-    engine.execute(&ast).unwrap();
-
-    let script_val = "data.key = 1";
-    let ast_val = parser.parse(script_val).unwrap();
-    engine.execute(&ast_val).unwrap();
+    let state = State::new();
+    let script = "__nas__.schema.data.__attr.type = \"object\"\ndata.key = 1";
+    let out = execute(ExecutionInput { script: script.to_string(), initial_state: state });
+    assert!(out.error.is_none());
 }
-        
