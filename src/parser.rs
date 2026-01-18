@@ -170,7 +170,7 @@ fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, Parse
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
 {
-    recursive(|_expr| { // Explicitly prefixed with underscore to suppress unused variable warning
+    recursive(|_expr| {
         let field = select! { Token::Ident(s) => s };
         let op = choice((
             just(Token::Assign).to(ComparisonOp::Eq),
