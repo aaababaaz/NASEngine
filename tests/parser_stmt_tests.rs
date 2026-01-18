@@ -54,6 +54,10 @@ x = 1
 # Check
 ";
     let result = parser.parse(script).unwrap();
+    // Comments are now statements
+    // // Init -> Comment
+    // x = 1 -> Assignment
+    // # Check -> Comment
     assert_eq!(result.len(), 3);
 }
         

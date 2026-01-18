@@ -1,11 +1,8 @@
 //! 定义 NAS 的抽象语法树 (AST)。
-//!
-//! v1.3: 引入 Zero-copy 设计 (Cow)。
 
 use chumsky::span::SimpleSpan;
 use std::borrow::Cow;
 
-// 直接使用 chumsky 的 Span 类型
 pub type Span = SimpleSpan;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +26,6 @@ pub enum AssignOp {
 }
 
 /// 一个路径段，可以是标识符、带引号的字符串或索引。
-/// 使用 Cow<'a, str> 实现尽可能的零拷贝。
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathSegment<'a> {
     Ident(Cow<'a, str>),
@@ -45,7 +41,7 @@ pub struct Path<'a> {
     pub segments: Vec<Spanned<PathSegment<'a>>>,
 }
 
-/// 一个值，可以是字符串、数字、布尔值或 null，也可以是对象或数组。
+/// 一个值。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'a> {
     Null,
