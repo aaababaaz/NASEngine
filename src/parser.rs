@@ -7,6 +7,7 @@ use crate::token::{Token, Span};
 use crate::lexer::lex;
 use chumsky::{prelude::*, extra, input::{Stream, ValueInput, MapExtra}};
 use std::borrow::Cow;
+use ariadne::{Report, ReportKind, Label, Source, Color};
 
 pub struct NasParser;
 
@@ -25,13 +26,26 @@ impl NasParser {
 
         let result = parser().parse(stream);
 
-        result.into_result().map_err(|e: Vec<Rich<Token, Span>>| {
-            crate::error::NasError::ParseError(
-                e.into_iter()
-                    .map(|err| format!("{:?}", err))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
+        result.into_result().map_err(|errs: Vec<Rich<Token, Span>>| {
+            let mut report_msg = String::new();
+
+            for e in errs {
+                let mut buf = Vec::new();
+                Report::build(ReportKind::Error, "input", e.span().start)
+                    .with_message(e.to_string())
+                    .with_label(
+                        Label::new(("input", e.span().into_range()))
+                            .with_message(e.reason().to_string())
+                            .with_color(Color::Red),
+                    )
+                    .finish()
+                    .write(("input", Source::from(input)), &mut buf)
+                    .unwrap();
+                report_msg.push_str(&String::from_utf8_lossy(&buf));
+                report_msg.push('\n');
+            }
+
+            crate::error::NasError::ParseError(report_msg)
         })
     }
 }
@@ -75,7 +89,6 @@ where
             .map(Statement::Comment);
 
         // Allow standalone newlines (empty lines) as no-op
-        // Fix E0284: Specify generics for just
         let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline).ignored().map(|_| Statement::Comment("".to_string()));
 
         let stmt_terminator = just(Token::Newline).repeated().at_least(1).or(end()).ignored();

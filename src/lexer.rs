@@ -152,6 +152,9 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
+                    if *indent_stack.last().unwrap_or(&0) != indent {
+                         return Err(crate::error::NasError::ParseError(format!("Inconsistent indentation at {:?}", span)));
+                    }
                     current_line_has_content = true;
                 }
                 result.push((Token::Comment(c), span));
@@ -167,6 +170,9 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
+                    if *indent_stack.last().unwrap_or(&0) != indent {
+                         return Err(crate::error::NasError::ParseError(format!("Inconsistent indentation at {:?}", span)));
+                    }
                     current_line_has_content = true;
                 }
                 result.push((t, span));
@@ -180,7 +186,6 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, crate::error::N
         SimpleSpan::new(0, 0)
     };
 
-    // Fix: Ensure trailing newline if content exists and not already newline/dedent
     if let Some((last_tok, _)) = result.last() {
         if *last_tok != Token::Newline && *last_tok != Token::Dedent {
              result.push((Token::Newline, eof_span));

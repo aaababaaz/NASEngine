@@ -2,12 +2,9 @@ use nas_engine::engine::NasEngine;
 use nas_engine::parser::NasParser;
 use nas_engine::lexer::lex;
 use nas_engine::token::Token;
-use nas_engine::ast::{Statement, PathSegment};
 use serde_json::Value as JsonValue;
 use pretty_assertions::assert_eq;
-use chumsky::span::SimpleSpan;
 
-// Strict TDD: Verify Lexer first
 #[test]
 fn test_block_lexer_structure() {
     let script = r#"
@@ -23,31 +20,6 @@ role:
     // Check for Indent/Dedent pair
     assert!(token_types.contains(&Token::Indent));
     assert!(token_types.contains(&Token::Dedent));
-}
-
-// Helper to strip spans for comparison
-fn strip_spans(stmt: Statement) -> Statement {
-    match stmt {
-        Statement::Block { path, statements, comment } => {
-            let new_stmts = statements.into_iter().map(|s| {
-                nas_engine::ast::Spanned::new(strip_spans(s.value), SimpleSpan::new(0,0))
-            }).collect();
-            Statement::Block {
-                path: nas_engine::ast::Spanned::new(path.value, SimpleSpan::new(0,0)),
-                statements: new_stmts,
-                comment,
-            }
-        }
-        Statement::Assignment { path, op, value, comment } => {
-            Statement::Assignment {
-                path: nas_engine::ast::Spanned::new(path.value, SimpleSpan::new(0,0)),
-                op,
-                value: nas_engine::ast::Spanned::new(value.value, SimpleSpan::new(0,0)),
-                comment,
-            }
-        }
-        s => s,
-    }
 }
 
 #[test]
@@ -109,4 +81,3 @@ items[0]:
     assert_eq!(items[0].get("id").unwrap(), "sword");
     assert_eq!(items[0].get("damage").unwrap().as_f64().unwrap(), 10.0);
 }
-        

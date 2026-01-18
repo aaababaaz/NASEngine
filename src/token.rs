@@ -12,7 +12,7 @@ pub enum Token<'a> {
     Bool(bool),
     Num(String),
     Str(Cow<'a, str>),
-    Ident(Cow<'a, str>), // 标识符，包括 "阿棒 大大" 或 "1+1" (在 Lexer 中尽量保留)
+    Ident(Cow<'a, str>), // 标识符
 
     // Operators
     Assign, // =

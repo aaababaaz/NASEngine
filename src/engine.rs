@@ -5,15 +5,26 @@ use crate::ast::{AssignOp, Path, PathSegment, Spanned, Statement};
 use crate::error::{NasError, Result};
 use serde_json::Value as JsonValue;
 use ariadne::{Report, ReportKind, Label, Source, Color};
+use std::io::Write;
+
+struct ExecStep {
+    line: usize,
+    code: String,
+    old_val: String,
+    new_val: String,
+    comment: Option<String>,
+}
 
 pub struct NasEngine {
     state: JsonValue,
+    trace: Vec<ExecStep>, // Trace of the current execution session
 }
 
 impl NasEngine {
     pub fn new() -> Self {
         Self {
             state: JsonValue::Object(serde_json::Map::new()),
+            trace: Vec::new(),
         }
     }
 
@@ -29,11 +40,13 @@ impl NasEngine {
     }
 
     pub fn execute<'a>(&mut self, statements: &[Spanned<Statement<'a>>]) -> Result<()> {
+        self.trace.clear();
         let mut context_stack = Vec::new();
         self.execute_block(statements, &mut context_stack, "")
     }
 
     pub fn execute_with_source<'a>(&mut self, statements: &[Spanned<Statement<'a>>], source: &str) -> Result<()> {
+        self.trace.clear();
         let mut context_stack = Vec::new();
         self.execute_block(statements, &mut context_stack, source)
     }
@@ -46,11 +59,24 @@ impl NasEngine {
     ) -> Result<()> {
         for (i, stmt) in statements.iter().enumerate() {
             let res = match &stmt.value {
-                Statement::Assignment { path, op, value, .. } => {
+                Statement::Assignment { path, op, value, comment } => {
                     let json_val = self.ast_value_to_json(&value.value);
                     let full_path = self.resolve_full_path(context, &path.value);
 
-                    if self.is_attr_access(&full_path) && !self.is_schema_def(&full_path) {
+                    // For trace
+                    let old_val_str = self.fmt_val(self.get_path_val(&full_path));
+                    let line_num = if !source.is_empty() {
+                        source[..stmt.span.start].lines().count() + 1
+                    } else {
+                        i + 1 // fallback
+                    };
+                    let code_snippet = if !source.is_empty() {
+                        source[stmt.span.start..stmt.span.end].trim().to_string()
+                    } else {
+                        format!("stmt {}", i)
+                    };
+
+                    let res = if self.is_attr_access(&full_path) && !self.is_schema_def(&full_path) {
                          Err(self.runtime_error("Invalid access: __attr is reserved for schema definition", stmt.span, source))
                     } else {
                         // Validation logic
@@ -68,7 +94,19 @@ impl NasEngine {
                                 self.exec_sub_assign(&full_path, json_val)
                             },
                         }.map_err(|e| self.enrich_error(e, stmt.span, source))
+                    };
+
+                    if res.is_ok() {
+                        let new_val_str = self.fmt_val(self.get_path_val(&full_path));
+                        self.trace.push(ExecStep {
+                            line: line_num,
+                            code: code_snippet,
+                            old_val: old_val_str,
+                            new_val: new_val_str,
+                            comment: comment.clone(),
+                        });
                     }
+                    res
                 }
                 Statement::Block { path, statements, .. } => {
                     let original_len = context.len();
@@ -81,10 +119,23 @@ impl NasEngine {
             };
 
             if let Err(e) = res {
-                return Err(self.format_report(i, stmt, e, source));
+                return Err(self.format_report(stmt, e, source));
             }
         }
         Ok(())
+    }
+
+    fn fmt_val(&self, val: Option<&JsonValue>) -> String {
+        match val {
+            Some(v) => {
+                if v.is_string() {
+                    format!("{:?}", v.as_str().unwrap())
+                } else {
+                    v.to_string()
+                }
+            }
+            None => "undefined".to_string(),
+        }
     }
 
     fn validate_write<'a>(&self, path: &[PathSegment<'a>], value: &JsonValue, span: crate::ast::Span, source: &str) -> Result<()> {
@@ -169,14 +220,28 @@ impl NasEngine {
         Some(current)
     }
 
-    fn format_report<'a>(&self, line_idx: usize, stmt: &Spanned<Statement<'a>>, error: NasError, source: &str) -> NasError {
+    fn format_report<'a>(&self, stmt: &Spanned<Statement<'a>>, error: NasError, source: &str) -> NasError {
         if source.is_empty() { return error; }
 
         let span = std::ops::Range { start: stmt.span.start, end: stmt.span.end };
         let mut buffer = Vec::new();
 
+        // 1. Trace
+        if !self.trace.is_empty() {
+            writeln!(&mut buffer, "=== Execution Trace ===").unwrap();
+            for step in &self.trace {
+                write!(&mut buffer, "✓ Line {}: {} ({} -> {})", step.line, step.code, step.old_val, step.new_val).unwrap();
+                if let Some(c) = &step.comment {
+                    write!(&mut buffer, "  // {}", c).unwrap();
+                }
+                writeln!(&mut buffer).unwrap();
+            }
+            writeln!(&mut buffer).unwrap();
+        }
+
+        // 2. Ariadne Error
         Report::build(ReportKind::Error, "script.nas", span.start)
-            .with_message(format!("Execution failed at statement {}", line_idx + 1))
+            .with_message("Runtime Error")
             .with_label(
                 Label::new(("script.nas", span))
                     .with_message(format!("{}", error))
@@ -186,13 +251,72 @@ impl NasEngine {
             .write(("script.nas", Source::from(source)), &mut buffer)
             .unwrap();
 
-        let report = String::from_utf8_lossy(&buffer).to_string();
-        let state_dump = serde_json::to_string_pretty(&self.state).unwrap_or_default();
+        // 3. Current State
+        writeln!(&mut buffer, "\n=== Current State ===").unwrap();
+        let schema_root = self.state.get("__nas__").and_then(|v| v.get("schema"));
+        let jsonc = self.state_to_jsonc(&self.state, schema_root, 0);
+        writeln!(&mut buffer, "{}", jsonc).unwrap();
 
-        NasError::RuntimeError(format!(
-            "=== NAS Execution: Partial Success ===\n\n{}\n\n=== Current State (after partial execution) ===\n{}\n",
-            report, state_dump
-        ))
+        let full_report = String::from_utf8_lossy(&buffer).to_string();
+        NasError::RuntimeError(full_report)
+    }
+
+    fn state_to_jsonc(&self, val: &JsonValue, schema: Option<&JsonValue>, indent: usize) -> String {
+        let indent_str = "  ".repeat(indent);
+        match val {
+            JsonValue::Object(map) => {
+                if map.is_empty() { return "{}".to_string(); }
+                let mut s = String::from("{\n");
+                for (k, v) in map {
+                    if k == "__nas__" { continue; } // Hide internal meta
+
+                    let child_schema = schema.and_then(|s| s.get(k));
+                    let attr = child_schema.and_then(|s| s.get("__attr"));
+
+                    // Metadata collection
+                    let desc = attr.and_then(|a| a.get("description")).and_then(|d| d.as_str());
+                    let type_ = attr.and_then(|a| a.get("type")).and_then(|t| t.as_str());
+                    let constraint = attr.and_then(|a| a.get("constraint")).and_then(|c| c.as_str());
+
+                    // Inject comments
+                    let mut comments = Vec::new();
+                    if let Some(d) = desc {
+                        for line in d.lines() { comments.push(line.to_string()); }
+                    }
+
+                    let mut meta_parts = Vec::new();
+                    if let Some(t) = type_ { meta_parts.push(format!("type: {}", t)); }
+                    if let Some(c) = constraint {
+                        if !c.is_empty() {
+                            meta_parts.push(format!("constraint: {}", c));
+                        }
+                    }
+
+                    if !meta_parts.is_empty() {
+                        comments.push(format!("| {}", meta_parts.join(", ")));
+                    }
+
+                    for comment in comments {
+                        s.push_str(&format!("{}  // {}\n", indent_str, comment));
+                    }
+
+                    s.push_str(&format!("{}  {:?}: {},\n", indent_str, k, self.state_to_jsonc(v, child_schema, indent + 1)));
+                }
+                s.push_str(&format!("{}}}", indent_str));
+                s
+            }
+            JsonValue::Array(arr) => {
+                if arr.is_empty() { return "[]".to_string(); }
+                let mut s = String::from("[\n");
+                let child_schema = schema.and_then(|s| s.get("0"));
+                for v in arr {
+                    s.push_str(&format!("{}  {},\n", indent_str, self.state_to_jsonc(v, child_schema, indent + 1)));
+                }
+                s.push_str(&format!("{}]", indent_str));
+                s
+            }
+            _ => val.to_string(),
+        }
     }
 
     fn runtime_error(&self, msg: impl Into<String>, _span: crate::ast::Span, _source: &str) -> NasError {
