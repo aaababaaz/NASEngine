@@ -9,7 +9,7 @@ fn get_segment_text(segment: &PathSegment) -> String {
         PathSegment::Quoted(s) => s.to_string(),
         PathSegment::Bracketed(s) => s.to_string(),
         PathSegment::Index(i) => i.to_string(),
-        PathSegment::Condition(_) => "<condition>".to_string(),
+        PathSegment::Condition(c) => format!("{:?}", c),
     }
 }
 

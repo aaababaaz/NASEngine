@@ -25,6 +25,7 @@ pub enum AssignOp {
     SubAssign, // -=
 }
 
+/// 比较操作符 (v1.4 新增)
 #[derive(Debug, Clone, PartialEq)]
 pub enum ComparisonOp {
     Eq,    // =
@@ -35,6 +36,7 @@ pub enum ComparisonOp {
     Le,    // <=
 }
 
+/// 条件表达式 (v1.4 新增)
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConditionExpr<'a> {
     Comparison {
@@ -42,6 +44,7 @@ pub enum ConditionExpr<'a> {
         op: ComparisonOp,
         value: Spanned<Value<'a>>,
     },
+    // 支持逻辑组合（满足现有测试用例的需求）
     And(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
     Or(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
 }
@@ -53,7 +56,7 @@ pub enum PathSegment<'a> {
     Quoted(Cow<'a, str>),
     Index(usize),
     Bracketed(Cow<'a, str>),
-    Condition(ConditionExpr<'a>),
+    Condition(ConditionExpr<'a>), // v1.4 新增
 }
 
 /// 一个已解析的路径。

@@ -1,6 +1,7 @@
 //! NAS 解析器。
 //!
 //! v1.3: 使用 Token 流作为输入。
+//! v1.4: 支持 Table 类型和条件路径。
 
 use crate::ast::{AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Statement, Value, Spanned as AstSpanned};
 use crate::token::{Token, Span};
@@ -96,10 +97,14 @@ where
                 comment: None,
             });
 
+        let ignorable = choice((
+            just(Token::Newline).ignored(),
+            select! { Token::Comment(_) => () },
+        ));
+
         let block = path_parser_internal()
             .then_ignore(just(Token::Colon))
-            .then_ignore(select! { Token::Comment(_) => () }.or_not()) // Allow inline comment after colon
-            .then_ignore(just(Token::Newline).repeated())
+            .then_ignore(ignorable.repeated())
             .then_ignore(select! { Token::Indent(_) => () })
             .then(stmt.clone().repeated().collect())
             .then_ignore(select! { Token::Dedent(_) => () })
@@ -115,7 +120,10 @@ where
         // Allow standalone newlines (empty lines) as no-op
         let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline).ignored().map(|_| Statement::Comment("".to_string()));
 
-        let stmt_terminator = just(Token::Newline).repeated().at_least(1);
+        // Fix: Use Eof or Newline as terminator, but consume Newline and Peek Eof
+        // `just(Token::Eof).rewind()` checks for EOF without consuming it.
+        let stmt_terminator = just(Token::Newline).repeated().at_least(1)
+            .or(just(Token::Eof).rewind().ignored());
 
         let assignment_full = assignment
             .map_with(|val, e| AstSpanned::new(val, e.span()))
@@ -153,49 +161,44 @@ where
         Statement::Comment(c) if c.is_empty() => false,
         _ => true,
     }).collect())
-    // Require strict end of input to catch errors
+    // Require strict end of input (Token::Eof)
     .then_ignore(just(Token::Eof))
 }
 
-// Condition Parser
+// Condition Expression Parser (v1.4 - Phase 2)
 fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, ParseErr<'a>> + Clone
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
 {
-    recursive(|_cond| {
+    recursive(|_expr| { // Explicitly prefixed with underscore to suppress unused variable warning
         let field = select! { Token::Ident(s) => s };
         let op = choice((
-            just(Token::EqEq).to(ComparisonOp::Eq),
-            just(Token::Assign).to(ComparisonOp::Eq), // Allow = for equality in condition
+            just(Token::Assign).to(ComparisonOp::Eq),
             just(Token::Ne).to(ComparisonOp::Ne),
             just(Token::Gt).to(ComparisonOp::Gt),
             just(Token::Lt).to(ComparisonOp::Lt),
             just(Token::Ge).to(ComparisonOp::Ge),
             just(Token::Le).to(ComparisonOp::Le),
         ));
-        let value = value_parser(); // recursive value parser
+        let value = value_parser(); // Spanned<Value>
 
-        let comparison = field
-            .then(op)
-            .then(value)
-            .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value })
-            .boxed();
+        let comparison = field.then(op).then(value)
+            .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value });
 
-        let atom = comparison; // Parentheses support skipped for now as per plan
+        let atom = comparison;
 
-        // Logic AND/OR. AND has higher precedence.
-        // atom AND atom OR atom
+        // AND has higher precedence than OR (binds tighter)
+        let logic_and = atom.clone()
+            .foldl(just(Token::And).ignore_then(atom).repeated(), |l, r| {
+                ConditionExpr::And(Box::new(l), Box::new(r))
+            });
 
-        let and_op = just(Token::And);
-        let or_op = just(Token::Or);
+        let logic_or = logic_and.clone()
+            .foldl(just(Token::Or).ignore_then(logic_and).repeated(), |l, r| {
+                ConditionExpr::Or(Box::new(l), Box::new(r))
+            });
 
-        let product = atom.clone()
-            .foldl(and_op.ignore_then(atom).repeated(), |lhs, rhs| ConditionExpr::And(Box::new(lhs), Box::new(rhs)));
-
-        let sum = product.clone()
-            .foldl(or_op.ignore_then(product).repeated(), |lhs, rhs| ConditionExpr::Or(Box::new(lhs), Box::new(rhs)));
-
-        sum
+        logic_or
     })
 }
 
@@ -255,15 +258,8 @@ where
         })
         .boxed();
 
-    let bracket_cond = just(Token::LBracket)
-        .ignore_then(condition_expr_parser())
-        .then_ignore(just(Token::RBracket))
-        .map(PathSegment::Condition)
-        .boxed();
-
     choice((
         index,
-        bracket_cond,
         ident_complex,
         str_seg,
     ))
@@ -289,7 +285,7 @@ where
         .map(PathSegment::Bracketed)
         .map_with(|val, e| AstSpanned::new(val, e.span()));
 
-    let bracket_cond = just(Token::LBracket)
+    let bracket_condition = just(Token::LBracket)
         .ignore_then(condition_expr_parser())
         .then_ignore(just(Token::RBracket))
         .map(PathSegment::Condition)
@@ -298,7 +294,7 @@ where
     let component = choice((
         bracket_index,
         bracket_key,
-        bracket_cond,
+        bracket_condition, // v1.4 New
         dot.clone().ignore_then(segment.clone())
     ));
 

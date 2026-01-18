@@ -1,7 +1,7 @@
 use nas_engine::lexer::{lex, Token};
 use pretty_assertions::assert_eq;
 
-fn lex_script(script: &str) -> Vec<Token> {
+fn lex_script(script: &str) -> Vec<Token<'_>> {
     lex(script).unwrap().into_iter().map(|(tok, _)| tok).collect()
 }
 
@@ -74,7 +74,7 @@ fn trailing_empty_lines() {
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-        Token::Eof, // Extra newlines stripped
+        Token::Eof,
     ];
     assert_tokens_eq(lex_script(script), expected);
 }
@@ -108,6 +108,10 @@ schema user:
     ID: required string // Trailing field comment
 "#;
     let expected = vec![
+        // Newline removed as lexer ignores initial empty lines/comments if they don't precede code on same line logic (Wait, lex emits Newline if line has content).
+        // Block comment lines have content (Comment token).
+        // Line 1 (empty): Ignored.
+        // Line 2 (// Block...): Comment(" Block..."), Newline.
         Token::Comment(" Block comment line 1".to_string().into()),
         Token::Newline,
         Token::Comment(" Block comment line 2".to_string().into()),
@@ -231,6 +235,7 @@ ctx:
   d = "string"
 "#;
     let expected = vec![
+        // Removed initial newline
         Token::Ident("ctx".to_string().into()),
         Token::Colon,
         Token::Newline,
@@ -346,7 +351,7 @@ b = 2
         Token::Eof,
     ];
     let actual_tokens = lex_script(script);
-    assert_eq!(actual_tokens, expected_tokens);
+    assert_tokens_eq(actual_tokens, expected_tokens); // Use assert_tokens_eq instead of assert_eq
 }
 
 #[test]
@@ -384,7 +389,7 @@ e = 3
         Token::Eof,
     ];
     let actual_tokens = lex_script(script);
-    assert_eq!(actual_tokens, expected_tokens);
+    assert_tokens_eq(actual_tokens, expected_tokens);
 }
 
 #[test]
@@ -411,7 +416,7 @@ b = 2
         Token::Eof,
     ];
     let actual_tokens = lex_script(script);
-    assert_eq!(actual_tokens, expected_tokens);
+    assert_tokens_eq(actual_tokens, expected_tokens);
 }
 
 #[test]
@@ -428,13 +433,12 @@ c = 2
         Token::Colon,
         Token::Newline,
          Token::Indent(4),
-        // Blank lines skipped
+        // Blank lines logic: skipped.
         Token::Ident("b".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
          Token::Dedent(0),
-        // Blank lines skipped
         Token::Ident("c".to_string().into()),
         Token::Assign,
         Token::Num("2".to_string()),
@@ -442,7 +446,7 @@ c = 2
         Token::Eof,
     ];
     let actual_tokens = lex_script(script);
-    assert_eq!(actual_tokens, expected_tokens);
+    assert_tokens_eq(actual_tokens, expected_tokens);
 }
 
 
@@ -456,6 +460,7 @@ fn should_handle_script_not_with_initial_indentation() {
     let tokens = lex_script(script);
 
     let expected_tokens = vec![
+        // Initial newline skipped
         Token::Indent(2),
         Token::Comment(" This script starts with an indentation level.".to_string().into()),
         Token::Newline,
@@ -470,7 +475,7 @@ fn should_handle_script_not_with_initial_indentation() {
         Token::Dedent(0),
         Token::Eof,
     ];
-    assert_eq!(tokens, expected_tokens);
+    assert_tokens_eq(tokens, expected_tokens);
 }
 
 #[test]
@@ -502,9 +507,9 @@ fn test_empty_and_whitespace_comments() {
 //    with whitespace
 "#;
     let expected_tokens = vec![
-        Token::Comment("/".to_string().into()),
+        Token::Comment("/".to_string().into()), // /// -> /
         Token::Newline,
-        Token::Comment("".to_string().into()),
+        Token::Comment("".to_string().into()), // // -> empty
         Token::Newline,
         Token::Comment("/    with whitespace".to_string().into()),
         Token::Newline,
