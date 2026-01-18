@@ -2,11 +2,14 @@
 //! 处理文本输入，生成 Token 流，并处理缩进逻辑。
 
 use chumsky::prelude::*;
-use crate::token::{Token, Span};
+// use crate::token::{Token, Span}; // Removed to avoid conflict
 use chumsky::text::Char;
 use std::borrow::Cow;
 use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
 use ariadne::Source;
+
+// Re-export Token for convenience
+pub use crate::token::{Token, Span};
 
 // 原始 Token，包含空白和换行，用于后续缩进处理
 #[derive(Clone, Debug)]
@@ -54,15 +57,22 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
     let op = choice((
         just("+=").to(RawToken::Token(Token::AddAssign)),
         just("-=").to(RawToken::Token(Token::SubAssign)),
+        just("==").to(RawToken::Token(Token::EqEq)),
+        just("!=").to(RawToken::Token(Token::Ne)),
+        just(">=").to(RawToken::Token(Token::Ge)),
+        just("<=").to(RawToken::Token(Token::Le)),
         just("=").to(RawToken::Token(Token::Assign)),
         just("+").to(RawToken::Token(Token::Plus)),
         just("-").to(RawToken::Token(Token::Minus)),
+        just(">").to(RawToken::Token(Token::Gt)),
+        just("<").to(RawToken::Token(Token::Lt)),
     ));
 
     let ctrl = choice((
         just('.').to(RawToken::Token(Token::Dot)),
         just(',').to(RawToken::Token(Token::Comma)),
         just(':').to(RawToken::Token(Token::Colon)),
+        just(';').to(RawToken::Token(Token::SemiColon)),
         just('[').to(RawToken::Token(Token::LBracket)),
         just(']').to(RawToken::Token(Token::RBracket)),
         just('{').to(RawToken::Token(Token::LBrace)),
@@ -73,10 +83,13 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         text::keyword("null").to(RawToken::Token(Token::Null)),
         text::keyword("true").to(RawToken::Token(Token::Bool(true))),
         text::keyword("false").to(RawToken::Token(Token::Bool(false))),
+        text::keyword("AND").to(RawToken::Token(Token::And)),
+        text::keyword("OR").to(RawToken::Token(Token::Or)),
+        just("@TABLE").to(RawToken::Token(Token::AtTable)),
     ));
 
     let ident_char = any().filter(|c: &char| {
-        !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '/' | '#')
+        !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | ';' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '/' | '#' | '>' | '<' | '@')
     });
 
     let ident = ident_char.repeated().at_least(1).to_slice()
@@ -137,7 +150,8 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
         while let Some(&top) = stack.last() {
             if top > target_indent {
                 stack.pop();
-                out.push((Token::Dedent, span));
+                let prev = *stack.last().unwrap_or(&0);
+                out.push((Token::Dedent(prev), span));
             } else {
                 break;
             }
@@ -165,12 +179,11 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
                     if indent > current_indent {
                         indent_stack.push(indent);
-                        result.push((Token::Indent, span));
+                        result.push((Token::Indent(indent), span));
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
                     if *indent_stack.last().unwrap_or(&0) != indent {
-                         // Indentation error
                          return Err(NasError::single(ConstraintViolation {
                              expected: Evidence::Unknown,
                              found: Evidence::Token("Indent".to_string()),
@@ -191,7 +204,7 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
                     if indent > current_indent {
                         indent_stack.push(indent);
-                        result.push((Token::Indent, span));
+                        result.push((Token::Indent(indent), span));
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
@@ -219,12 +232,13 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
     };
 
     if let Some((last_tok, _)) = result.last() {
-        if *last_tok != Token::Newline && *last_tok != Token::Dedent {
+        if *last_tok != Token::Newline && !matches!(last_tok, Token::Dedent(_)) {
              result.push((Token::Newline, eof_span));
         }
     }
 
     emit_dedents(&mut indent_stack, 0, eof_span, &mut result);
+    result.push((Token::Eof, eof_span));
 
     Ok(result)
 }

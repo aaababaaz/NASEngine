@@ -12,7 +12,7 @@ pub enum Token<'a> {
     Bool(bool),
     Num(String),
     Str(Cow<'a, str>),
-    Ident(Cow<'a, str>), // 标识符
+    Ident(Cow<'a, str>),
 
     // Operators
     Assign, // =
@@ -22,22 +22,39 @@ pub enum Token<'a> {
     Plus, // +
     Minus, // -
 
+    // Comparison (NoSQL)
+    EqEq, // ==
+    Ne,   // !=
+    Gt,   // >
+    Lt,   // <
+    Ge,   // >=
+    Le,   // <=
+
+    // Logic (NoSQL)
+    And, // AND
+    Or,  // OR
+
     // Delimiters
-    Dot, // .
-    Comma, // ,
-    Colon, // :
-    LBracket, // [
-    RBracket, // ]
-    LBrace, // {
-    RBrace, // }
+    Dot,
+    Comma,
+    Colon,
+    SemiColon, // ;
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+
+    // Keywords
+    AtTable, // @TABLE
 
     // Layout
     Newline,
-    Indent,
-    Dedent,
+    Indent(usize),
+    Dedent(usize),
 
     // Meta
     Comment(Cow<'a, str>),
+    Eof,
     Error(char),
 }
 
@@ -54,17 +71,28 @@ impl<'a> fmt::Display for Token<'a> {
             Token::SubAssign => write!(f, "-="),
             Token::Plus => write!(f, "+"),
             Token::Minus => write!(f, "-"),
+            Token::EqEq => write!(f, "=="),
+            Token::Ne => write!(f, "!="),
+            Token::Gt => write!(f, ">"),
+            Token::Lt => write!(f, "<"),
+            Token::Ge => write!(f, ">="),
+            Token::Le => write!(f, "<="),
+            Token::And => write!(f, "AND"),
+            Token::Or => write!(f, "OR"),
             Token::Dot => write!(f, "."),
             Token::Comma => write!(f, ","),
             Token::Colon => write!(f, ":"),
+            Token::SemiColon => write!(f, ";"),
             Token::LBracket => write!(f, "["),
             Token::RBracket => write!(f, "]"),
             Token::LBrace => write!(f, "{{"),
             Token::RBrace => write!(f, "}}"),
+            Token::AtTable => write!(f, "@TABLE"),
             Token::Newline => write!(f, "\\n"),
-            Token::Indent => write!(f, "<INDENT>"),
-            Token::Dedent => write!(f, "<DEDENT>"),
+            Token::Indent(n) => write!(f, "<INDENT {}>", n),
+            Token::Dedent(n) => write!(f, "<DEDENT {}>", n),
             Token::Comment(c) => write!(f, "// {}", c),
+            Token::Eof => write!(f, "EOF"),
             Token::Error(c) => write!(f, "Error({})", c),
         }
     }

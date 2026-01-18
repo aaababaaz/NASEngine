@@ -25,7 +25,7 @@ fn test_strict_schema_tokens() {
             Token::Ident(Cow::Borrowed("user")),
             Token::Colon,
             Token::Newline,
-            Token::Indent,
+            Token::Indent(2),
             Token::Ident(Cow::Borrowed("name")),
             Token::Dot,
             Token::Ident(Cow::Borrowed("__attr")),
@@ -34,7 +34,8 @@ fn test_strict_schema_tokens() {
             Token::Assign,
             Token::Str(Cow::Borrowed("string")),
             Token::Newline,
-            Token::Dedent,
+            Token::Dedent(0),
+            Token::Eof,
         ]
     );
 }
@@ -53,6 +54,7 @@ fn test_strict_array_dot_syntax() {
             Token::Assign,
             Token::Str(Cow::Borrowed("sword")),
             Token::Newline,
+            Token::Eof,
         ]
     );
 }
@@ -72,6 +74,7 @@ fn test_strict_array_bracket_syntax() {
             Token::Assign,
             Token::Str(Cow::Borrowed("sword")),
             Token::Newline,
+            Token::Eof,
         ]
     );
 }
@@ -88,12 +91,13 @@ fn test_strict_block_structure_with_newlines() {
             Token::Ident(Cow::Borrowed("root")),
             Token::Colon,
             Token::Newline,
-            Token::Indent,
+            Token::Indent(2),
             Token::Ident(Cow::Borrowed("child")),
             Token::Assign,
             Token::Num("1".to_string()),
             Token::Newline,
-            Token::Dedent,
+            Token::Dedent(0),
+            Token::Eof,
         ]
     );
 }
@@ -113,6 +117,7 @@ fn test_strict_comment_handling() {
             Token::Assign,
             Token::Num("2".to_string()),
             Token::Newline,
+            Token::Eof,
         ]
     );
 }
@@ -131,6 +136,7 @@ fn test_strict_multiline_comment_handling() {
             Token::Assign,
             Token::Num("1".to_string()),
             Token::Newline,
+            Token::Eof,
         ]
     );
 }

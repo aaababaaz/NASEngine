@@ -8,6 +8,7 @@ use serde_json::Value as JsonValue;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use ariadne::Source;
+use chumsky::span::SimpleSpan;
 
 /// 执行状态封装
 #[derive(Debug, Clone, PartialEq)]
@@ -163,7 +164,7 @@ fn execute_block<'a>(
                 let full_path = resolve_full_path(context, &path.value);
                 let json_val = ast_value_to_json(&value.value);
 
-                // Capture old value for trace
+                // Capture old value for trace (simplified, not handling multi-path/condition)
                 let old_val = fmt_val(get_path_val(state, &full_path));
 
                 // Security Guard
@@ -189,19 +190,11 @@ fn execute_block<'a>(
                         },
                         AssignOp::AddAssign => {
                             validate_const(state, &full_path, stmt.span, source)?;
-                            let target_val = get_path_val(state, &full_path);
-                            if let Some(JsonValue::Array(_)) = target_val {
-                                let mut elem_path = full_path.clone();
-                                elem_path.push(PathSegment::Index(0));
-                                validate_write(state, &elem_path, &json_val, stmt.span, source)?;
-                            } else {
-                                validate_write(state, &full_path, &json_val, stmt.span, source)?;
-                            }
-                            exec_add_assign(state, &full_path, json_val)
+                            exec_traverse_op(state, &full_path, op, &json_val, stmt.span, source)
                         },
                         AssignOp::SubAssign => {
                             validate_const(state, &full_path, stmt.span, source)?;
-                            exec_sub_assign(state, &full_path, json_val)
+                            exec_traverse_op(state, &full_path, op, &json_val, stmt.span, source)
                         },
                     }
                 };
@@ -210,11 +203,10 @@ fn execute_block<'a>(
                     return Err(e);
                 }
 
-                // Capture new value for trace
+                // Capture new value for trace (simplified)
                 let new_val = fmt_val(get_path_val(state, &full_path));
 
                 // Construct trace step
-                // Fix: map the tuple from get_offset_line correctly before unwrap_or
                 let line = source.get_offset_line(stmt.span.start).map(|(_, l, _)| l + 1).unwrap_or(0);
                 let code_snippet = script_str.get(stmt.span.start..stmt.span.end).unwrap_or("???").trim().to_string();
 
@@ -237,6 +229,221 @@ fn execute_block<'a>(
         }
     }
     Ok(())
+}
+
+fn exec_traverse_op(
+    state: &mut State,
+    path: &[PathSegment],
+    op: &AssignOp,
+    value: &JsonValue,
+    span: crate::ast::Span,
+    source: &Source<&str>
+) -> Result<(), NasError> {
+    fn recurse(
+        current: &mut JsonValue,
+        path: &[PathSegment],
+        op: &AssignOp,
+        value: &JsonValue,
+        span: crate::ast::Span,
+        source: &Source<&str>
+    ) -> Result<(), NasError> {
+        if path.is_empty() {
+            match op {
+                AssignOp::Assign => {
+                    *current = value.clone();
+                },
+                AssignOp::AddAssign => {
+                    match current {
+                        JsonValue::Number(n) => {
+                            if let JsonValue::Number(rhs_n) = value {
+                                let res = n.as_f64().unwrap_or(0.0) + rhs_n.as_f64().unwrap_or(0.0);
+                                *current = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
+                            } else {
+                                return Err(NasError::single(ConstraintViolation {
+                                    expected: Evidence::Type(SchemaType::Number),
+                                    found: Evidence::Value(Value(value.clone())),
+                                    context: Context::Execution("AddAssign".to_string()),
+                                    location: span_to_loc(span, source),
+                                    source_line: None,
+                                    current_context: None,
+                                }));
+                            }
+                        },
+                        JsonValue::Array(arr) => {
+                            if !value.is_null() {
+                                arr.push(value.clone());
+                            }
+                        },
+                        _ => return Err(NasError::single(ConstraintViolation {
+                             expected: Evidence::Type(SchemaType::Number),
+                             found: Evidence::Value(Value(current.clone())),
+                             context: Context::Execution("AddAssign Target".to_string()),
+                             location: span_to_loc(span, source),
+                             source_line: None,
+                             current_context: None,
+                        })),
+                    }
+                },
+                AssignOp::SubAssign => {
+                    match current {
+                        JsonValue::Number(n) => {
+                            if let JsonValue::Number(rhs_n) = value {
+                                let res = n.as_f64().unwrap_or(0.0) - rhs_n.as_f64().unwrap_or(0.0);
+                                *current = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
+                            } else {
+                                return Err(NasError::single(ConstraintViolation {
+                                    expected: Evidence::Type(SchemaType::Number),
+                                    found: Evidence::Value(Value(value.clone())),
+                                    context: Context::Execution("SubAssign".to_string()),
+                                    location: span_to_loc(span, source),
+                                    source_line: None,
+                                    current_context: None,
+                                }));
+                            }
+                        },
+                        JsonValue::Array(arr) => {
+                            if !value.is_null() {
+                                if let Some(pos) = arr.iter().position(|x| x == value) {
+                                    arr.remove(pos);
+                                }
+                            }
+                        },
+                        _ => return Err(NasError::single(ConstraintViolation {
+                             expected: Evidence::Type(SchemaType::Number),
+                             found: Evidence::Value(Value(current.clone())),
+                             context: Context::Execution("SubAssign Target".to_string()),
+                             location: span_to_loc(span, source),
+                             source_line: None,
+                             current_context: None,
+                        })),
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        let head = &path[0];
+        let tail = &path[1..];
+
+        match head {
+            PathSegment::Condition(cond) => {
+                if let Some(obj) = current.as_object_mut() {
+                    if obj.get("__type").and_then(|v| v.as_str()) == Some("table") {
+                        let fields_vec: Option<Vec<String>> = obj.get("fields")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| arr.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect());
+
+                        let rows_json = obj.get_mut("rows").and_then(|v| v.as_array_mut());
+
+                        if let (Some(fields), Some(rows)) = (fields_vec, rows_json) {
+                            let mut indices_to_update = Vec::new();
+                            for (i, row_val) in rows.iter().enumerate() {
+                                if let JsonValue::Array(row) = row_val {
+                                    if eval_condition_json(cond, row, &fields) {
+                                        indices_to_update.push(i);
+                                    }
+                                }
+                            }
+
+                            for i in indices_to_update {
+                                if let Some(row) = rows.get_mut(i) {
+                                    // Handle field resolution
+                                    if let Some(first_seg) = tail.first() {
+                                        if let PathSegment::Ident(name) = first_seg {
+                                            if let Some(col_idx) = fields.iter().position(|f| f == name.as_ref()) {
+                                                let mut new_tail = Vec::with_capacity(tail.len());
+                                                new_tail.push(PathSegment::Index(col_idx));
+                                                new_tail.extend_from_slice(&tail[1..]);
+
+                                                recurse(row, &new_tail, op, value, span, source)?;
+                                                continue;
+                                            }
+                                        }
+                                    }
+
+                                    recurse(row, tail, op, value, span, source)?;
+                                }
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(())
+            },
+            PathSegment::Index(i) => {
+                if !current.is_array() { *current = JsonValue::Array(vec![]); }
+                let arr = current.as_array_mut().unwrap();
+                if *i >= arr.len() { arr.resize(*i + 1, JsonValue::Null); }
+                recurse(&mut arr[*i], tail, op, value, span, source)
+            },
+            key_seg => {
+                let key = seg_str(key_seg);
+                if !current.is_object() { *current = JsonValue::Object(serde_json::Map::new()); }
+                let obj = current.as_object_mut().unwrap();
+                let next_is_index = tail.first().map(|s| matches!(s, PathSegment::Index(_))).unwrap_or(false);
+                let entry = obj.entry(key).or_insert_with(|| {
+                    if next_is_index { JsonValue::Array(vec![]) } else { JsonValue::Object(serde_json::Map::new()) }
+                });
+                recurse(entry, tail, op, value, span, source)
+            }
+        }
+    }
+
+    recurse(&mut state.0.0, path, op, value, span, source)
+}
+
+fn eval_condition_json(cond: &crate::ast::ConditionExpr, row: &[JsonValue], fields: &[String]) -> bool {
+    use crate::ast::ConditionExpr;
+    match cond {
+        ConditionExpr::Comparison { field, op, value } => {
+            let field_name = field.as_ref();
+            if let Some(idx) = fields.iter().position(|f| f == field_name) {
+                if let Some(cell) = row.get(idx) {
+                    let target = ast_value_to_json(&value.value);
+                    compare_json(cell, op, &target)
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        },
+        ConditionExpr::And(l, r) => eval_condition_json(l, row, fields) && eval_condition_json(r, row, fields),
+        ConditionExpr::Or(l, r) => eval_condition_json(l, row, fields) || eval_condition_json(r, row, fields),
+    }
+}
+
+fn compare_json(left: &JsonValue, op: &crate::ast::ComparisonOp, right: &JsonValue) -> bool {
+    use crate::ast::ComparisonOp;
+    match (left, right) {
+        (JsonValue::Number(l), JsonValue::Number(r)) => {
+            let l = l.as_f64().unwrap_or(0.0);
+            let r = r.as_f64().unwrap_or(0.0);
+            match op {
+                ComparisonOp::Eq => (l - r).abs() < f64::EPSILON,
+                ComparisonOp::Ne => (l - r).abs() >= f64::EPSILON,
+                ComparisonOp::Gt => l > r,
+                ComparisonOp::Lt => l < r,
+                ComparisonOp::Ge => l >= r,
+                ComparisonOp::Le => l <= r,
+            }
+        },
+        (JsonValue::String(l), JsonValue::String(r)) => {
+            match op {
+                ComparisonOp::Eq => l == r,
+                ComparisonOp::Ne => l != r,
+                _ => false,
+            }
+        },
+        (JsonValue::Bool(l), JsonValue::Bool(r)) => {
+             match op {
+                ComparisonOp::Eq => l == r,
+                ComparisonOp::Ne => l != r,
+                _ => false,
+            }
+        }
+        _ => false
+    }
 }
 
 fn fmt_val(val: Option<&JsonValue>) -> String {
@@ -318,6 +525,7 @@ fn validate_write(state: &State, path: &[PathSegment], value: &JsonValue, span: 
                         "boolean" => value.is_boolean(),
                         "array" => value.is_array(),
                         "object" => value.is_object(),
+                        "table" => value.is_object() && value.get("__type").and_then(|v| v.as_str()) == Some("table"),
                         _ => true,
                     };
                     if !valid {
@@ -348,95 +556,7 @@ fn exec_assign(state: &mut State, path: &[PathSegment], value: JsonValue) -> Res
     if value.is_null() {
         delete_at_path(state, path);
     } else {
-        set_create_path(state, path, value);
-    }
-    Ok(())
-}
-
-fn exec_add_assign(state: &mut State, path: &[PathSegment], rhs: JsonValue) -> Result<(), NasError> {
-    let target = get_mut_path(state, path).ok_or_else(|| NasError::single(ConstraintViolation {
-        expected: Evidence::Value(Value(JsonValue::Null)),
-        found: Evidence::Missing,
-        context: Context::Execution("AddAssign".to_string()),
-        location: Default::default(),
-        source_line: None,
-        current_context: None,
-    }))?;
-
-    match target {
-        JsonValue::Number(n) => {
-            if let JsonValue::Number(rhs_n) = rhs {
-                let res = n.as_f64().unwrap_or(0.0) + rhs_n.as_f64().unwrap_or(0.0);
-                *target = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
-            } else {
-                return Err(NasError::single(ConstraintViolation {
-                    expected: Evidence::Type(SchemaType::Number),
-                    found: Evidence::Value(Value(rhs)),
-                    context: Context::Execution("AddAssign".to_string()),
-                    location: Default::default(),
-                    source_line: None,
-                    current_context: None,
-                }));
-            }
-        }
-        JsonValue::Array(arr) => {
-            if !rhs.is_null() {
-                arr.push(rhs);
-            }
-        }
-        _ => return Err(NasError::single(ConstraintViolation {
-             expected: Evidence::Type(SchemaType::Number),
-             found: Evidence::Value(Value(target.clone())),
-             context: Context::Execution("AddAssign Target".to_string()),
-             location: Default::default(),
-             source_line: None,
-             current_context: None,
-        })),
-    }
-    Ok(())
-}
-
-fn exec_sub_assign(state: &mut State, path: &[PathSegment], rhs: JsonValue) -> Result<(), NasError> {
-     let target = get_mut_path(state, path).ok_or_else(|| NasError::single(ConstraintViolation {
-        expected: Evidence::Value(Value(JsonValue::Null)),
-        found: Evidence::Missing,
-        context: Context::Execution("SubAssign".to_string()),
-        location: Default::default(),
-        source_line: None,
-        current_context: None,
-    }))?;
-
-    match target {
-        JsonValue::Number(n) => {
-            if let JsonValue::Number(rhs_n) = rhs {
-                let res = n.as_f64().unwrap_or(0.0) - rhs_n.as_f64().unwrap_or(0.0);
-                *target = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
-            } else {
-                return Err(NasError::single(ConstraintViolation {
-                    expected: Evidence::Type(SchemaType::Number),
-                    found: Evidence::Value(Value(rhs)),
-                    context: Context::Execution("SubAssign".to_string()),
-                    location: Default::default(),
-                    source_line: None,
-                    current_context: None,
-                }));
-            }
-        }
-        JsonValue::Array(arr) => {
-            if !rhs.is_null() {
-                if let Some(pos) = arr.iter().position(|x| x == &rhs) {
-                    arr.remove(pos);
-                }
-            }
-        }
-        _ => return Err(NasError::single(ConstraintViolation {
-             expected: Evidence::Type(SchemaType::Number),
-             found: Evidence::Value(Value(target.clone())),
-             context: Context::Execution("SubAssign Target".to_string()),
-             location: Default::default(),
-             source_line: None,
-             current_context: None,
-        })),
+        exec_traverse_op(state, path, &AssignOp::Assign, &value, SimpleSpan::new(0, 0), &Source::from(""))?;
     }
     Ok(())
 }
@@ -445,6 +565,7 @@ fn seg_str(seg: &PathSegment) -> String {
     match seg {
         PathSegment::Ident(s) | PathSegment::Quoted(s) | PathSegment::Bracketed(s) => s.to_string(),
         PathSegment::Index(i) => i.to_string(),
+        PathSegment::Condition(_) => "<Condition>".to_string(),
     }
 }
 
@@ -453,69 +574,25 @@ fn get_path_val<'a>(state: &'a State, path: &[PathSegment]) -> Option<&'a JsonVa
     for segment in path {
         current = match segment {
             PathSegment::Index(i) => current.as_array()?.get(*i)?,
+            PathSegment::Condition(_) => return None,
             _ => current.as_object()?.get(&seg_str(segment))?,
         }
     }
     Some(current)
 }
 
-fn get_mut_path<'a>(state: &'a mut State, path: &[PathSegment]) -> Option<&'a mut JsonValue> {
-    let mut current = &mut state.0.0;
-    for segment in path {
-        current = match segment {
-            PathSegment::Index(i) => current.as_array_mut()?.get_mut(*i)?,
-            _ => current.as_object_mut()?.get_mut(&seg_str(segment))?,
-        }
-    }
-    Some(current)
-}
-
-fn set_create_path(state: &mut State, path: &[PathSegment], value: JsonValue) {
-    if path.is_empty() { state.0.0 = value; return; }
-    let mut current = &mut state.0.0;
-    for (idx, segment) in path.iter().enumerate().take(path.len() - 1) {
-        let next_segment = &path[idx + 1];
-        let next_is_index = matches!(next_segment, PathSegment::Index(_));
-        match segment {
-            PathSegment::Index(idx_val) => {
-                if !current.is_array() { *current = JsonValue::Array(vec![]); }
-                let arr = current.as_array_mut().unwrap();
-                if *idx_val >= arr.len() { arr.resize(*idx_val + 1, JsonValue::Null); }
-                current = &mut arr[*idx_val];
-            }
-            key_seg => {
-                let key = seg_str(key_seg);
-                if !current.is_object() { *current = JsonValue::Object(serde_json::Map::new()); }
-                let obj = current.as_object_mut().unwrap();
-                current = obj.entry(key).or_insert_with(|| {
-                    if next_is_index { JsonValue::Array(vec![]) } else { JsonValue::Object(serde_json::Map::new()) }
-                });
-            }
-        }
-    }
-    let last = path.last().unwrap();
-    match last {
-        PathSegment::Index(idx_val) => {
-            if !current.is_array() { *current = JsonValue::Array(vec![]); }
-            let arr = current.as_array_mut().unwrap();
-            if *idx_val >= arr.len() { arr.resize(*idx_val + 1, JsonValue::Null); }
-            arr[*idx_val] = value;
-        }
-        key_seg => {
-            let key = seg_str(key_seg);
-            if !current.is_object() { *current = JsonValue::Object(serde_json::Map::new()); }
-            current.as_object_mut().unwrap().insert(key, value);
-        }
-    }
-}
-
 fn delete_at_path(state: &mut State, path: &[PathSegment]) {
+    if path.iter().any(|s| matches!(s, PathSegment::Condition(_))) {
+        return;
+    }
+
     if path.is_empty() { state.0.0 = JsonValue::Null; return; }
     let mut current = &mut state.0.0;
     for segment in &path[..path.len()-1] {
         let next_val = match segment {
             PathSegment::Index(i) => match current { JsonValue::Array(arr) => arr.get_mut(*i), _ => None },
             key_seg => match current { JsonValue::Object(map) => map.get_mut(&seg_str(key_seg)), _ => None },
+            _ => None,
         };
         if let Some(v) = next_val { current = v; } else { return; }
         if current.is_null() { return; }
@@ -525,6 +602,7 @@ fn delete_at_path(state: &mut State, path: &[PathSegment]) {
         PathSegment::Index(idx_val) => {
             if let JsonValue::Array(arr) = current { if *idx_val < arr.len() { arr.remove(*idx_val); } }
         },
+        PathSegment::Condition(_) => {},
         key_seg => {
             if let JsonValue::Object(map) = current { map.remove(&seg_str(key_seg)); }
         }
@@ -536,6 +614,7 @@ fn get_schema_node<'a>(state: &State, path: &[PathSegment]) -> Option<JsonValue>
     for segment in path {
         let next = match segment {
             PathSegment::Index(i) => cursor.get(i.to_string()).or_else(|| cursor.get("0")),
+            PathSegment::Condition(_) => Some(cursor),
             _ => cursor.get(seg_str(segment)),
         };
         match next {
@@ -556,6 +635,18 @@ fn ast_value_to_json(val: &crate::ast::Value) -> JsonValue {
         crate::ast::Value::Object(obj) => {
             let mut map = serde_json::Map::new();
             for (k, v) in obj { map.insert(k.to_string(), ast_value_to_json(&v.value)); }
+            JsonValue::Object(map)
+        },
+        crate::ast::Value::Table { fields, rows } => {
+            let mut map = serde_json::Map::new();
+            map.insert("__type".to_string(), JsonValue::String("table".to_string()));
+            map.insert("fields".to_string(), JsonValue::Array(fields.iter().map(|f| JsonValue::String(f.to_string())).collect()));
+
+            let json_rows = rows.iter().map(|row| {
+                JsonValue::Array(row.iter().map(|cell| ast_value_to_json(&cell.value)).collect())
+            }).collect();
+            map.insert("rows".to_string(), JsonValue::Array(json_rows));
+
             JsonValue::Object(map)
         }
     }

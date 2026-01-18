@@ -12,7 +12,8 @@ fn test_strict_basic_assignment() {
         Token::Ident(Cow::Borrowed("x")),
         Token::Assign,
         Token::Num("10".to_string()),
-        Token::Newline
+        Token::Newline,
+        Token::Eof
     ]);
 }
 
@@ -27,7 +28,8 @@ fn test_strict_dot_index() {
         Token::Num("0".to_string()),
         Token::Assign,
         Token::Num("1".to_string()),
-        Token::Newline
+        Token::Newline,
+        Token::Eof
     ]);
 }
 
@@ -42,7 +44,8 @@ fn test_strict_ident_with_space() {
         Token::Assign,
         Token::Ident(Cow::Borrowed("阿棒")),
         Token::Ident(Cow::Borrowed("大大")),
-        Token::Newline
+        Token::Newline,
+        Token::Eof
     ]);
 }
 
@@ -57,7 +60,8 @@ fn test_strict_arithmetic_tokenization() {
         Token::Num("1".to_string()),
         Token::Plus,
         Token::Num("1".to_string()),
-        Token::Newline
+        Token::Newline,
+        Token::Eof
     ]);
 }
 
@@ -70,12 +74,12 @@ fn test_strict_block_structure() {
         Token::Ident(Cow::Borrowed("root")),
         Token::Colon,
         Token::Newline,
-        Token::Indent,
+        Token::Indent(2),
         Token::Ident(Cow::Borrowed("nested")),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-        Token::Dedent
+        Token::Dedent(0),
+        Token::Eof
     ]);
 }
-        

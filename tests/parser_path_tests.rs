@@ -9,6 +9,7 @@ fn get_segment_text(segment: &PathSegment) -> String {
         PathSegment::Quoted(s) => s.to_string(),
         PathSegment::Bracketed(s) => s.to_string(),
         PathSegment::Index(i) => i.to_string(),
+        PathSegment::Condition(_) => "<condition>".to_string(),
     }
 }
 
@@ -53,4 +54,3 @@ fn test_dot_index() {
     let segments: Vec<String> = res.value.segments.iter().map(|s| get_segment_text(&s.value)).collect();
     assert_eq!(segments, vec!["items", "0", "val"]);
 }
-        

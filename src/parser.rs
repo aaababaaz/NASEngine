@@ -2,7 +2,7 @@
 //!
 //! v1.3: 使用 Token 流作为输入。
 
-use crate::ast::{AssignOp, Path, PathSegment, Statement, Value, Spanned as AstSpanned};
+use crate::ast::{AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Statement, Value, Spanned as AstSpanned};
 use crate::token::{Token, Span};
 use crate::lexer::lex;
 use chumsky::{prelude::*, extra, input::{Stream, ValueInput, MapExtra}};
@@ -27,8 +27,7 @@ pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement
     let len = input.len();
     let eoi = SimpleSpan::new(len, len);
 
-    let stream = Stream::from_iter(tokens.into_iter())
-        .map(eoi, |(t, s)| (t, s));
+    let stream = make_token_stream(tokens, eoi);
 
     let result = parser().parse(stream);
 
@@ -58,6 +57,22 @@ pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement
     })
 }
 
+// Export for testing
+pub fn make_token_stream<'a>(
+    tokens: Vec<(Token<'a>, Span)>,
+    eoi: Span,
+) -> impl ValueInput<'a, Token = Token<'a>, Span = Span> {
+    Stream::from_iter(tokens.into_iter()).map(eoi, |(t, s)| (t, s))
+}
+
+// Export for testing
+pub fn statements_parser<'a, I>() -> impl Parser<'a, I, Vec<AstSpanned<Statement<'a>>>, ParseErr<'a>> + Clone
+where
+    I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
+{
+    parser()
+}
+
 type ParseErr<'a> = extra::Err<Rich<'a, Token<'a>, Span>>;
 
 fn parser<'a, I>() -> impl Parser<'a, I, Vec<AstSpanned<Statement<'a>>>, ParseErr<'a>> + Clone
@@ -83,10 +98,11 @@ where
 
         let block = path_parser_internal()
             .then_ignore(just(Token::Colon))
+            .then_ignore(select! { Token::Comment(_) => () }.or_not()) // Allow inline comment after colon
             .then_ignore(just(Token::Newline).repeated())
-            .then_ignore(just(Token::Indent))
+            .then_ignore(select! { Token::Indent(_) => () })
             .then(stmt.clone().repeated().collect())
-            .then_ignore(just(Token::Dedent))
+            .then_ignore(select! { Token::Dedent(_) => () })
             .map(|(path, statements)| Statement::Block {
                 path,
                 statements,
@@ -99,7 +115,7 @@ where
         // Allow standalone newlines (empty lines) as no-op
         let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline).ignored().map(|_| Statement::Comment("".to_string()));
 
-        let stmt_terminator = just(Token::Newline).repeated().at_least(1).or(end()).ignored();
+        let stmt_terminator = just(Token::Newline).repeated().at_least(1);
 
         let assignment_full = assignment
             .map_with(|val, e| AstSpanned::new(val, e.span()))
@@ -138,7 +154,49 @@ where
         _ => true,
     }).collect())
     // Require strict end of input to catch errors
-    .then_ignore(end())
+    .then_ignore(just(Token::Eof))
+}
+
+// Condition Parser
+fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, ParseErr<'a>> + Clone
+where
+    I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
+{
+    recursive(|_cond| {
+        let field = select! { Token::Ident(s) => s };
+        let op = choice((
+            just(Token::EqEq).to(ComparisonOp::Eq),
+            just(Token::Assign).to(ComparisonOp::Eq), // Allow = for equality in condition
+            just(Token::Ne).to(ComparisonOp::Ne),
+            just(Token::Gt).to(ComparisonOp::Gt),
+            just(Token::Lt).to(ComparisonOp::Lt),
+            just(Token::Ge).to(ComparisonOp::Ge),
+            just(Token::Le).to(ComparisonOp::Le),
+        ));
+        let value = value_parser(); // recursive value parser
+
+        let comparison = field
+            .then(op)
+            .then(value)
+            .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value })
+            .boxed();
+
+        let atom = comparison; // Parentheses support skipped for now as per plan
+
+        // Logic AND/OR. AND has higher precedence.
+        // atom AND atom OR atom
+
+        let and_op = just(Token::And);
+        let or_op = just(Token::Or);
+
+        let product = atom.clone()
+            .foldl(and_op.ignore_then(atom).repeated(), |lhs, rhs| ConditionExpr::And(Box::new(lhs), Box::new(rhs)));
+
+        let sum = product.clone()
+            .foldl(or_op.ignore_then(product).repeated(), |lhs, rhs| ConditionExpr::Or(Box::new(lhs), Box::new(rhs)));
+
+        sum
+    })
 }
 
 // Path Parser
@@ -197,8 +255,15 @@ where
         })
         .boxed();
 
+    let bracket_cond = just(Token::LBracket)
+        .ignore_then(condition_expr_parser())
+        .then_ignore(just(Token::RBracket))
+        .map(PathSegment::Condition)
+        .boxed();
+
     choice((
         index,
+        bracket_cond,
         ident_complex,
         str_seg,
     ))
@@ -224,9 +289,16 @@ where
         .map(PathSegment::Bracketed)
         .map_with(|val, e| AstSpanned::new(val, e.span()));
 
+    let bracket_cond = just(Token::LBracket)
+        .ignore_then(condition_expr_parser())
+        .then_ignore(just(Token::RBracket))
+        .map(PathSegment::Condition)
+        .map_with(|val, e| AstSpanned::new(val, e.span()));
+
     let component = choice((
         bracket_index,
         bracket_key,
+        bracket_cond,
         dot.clone().ignore_then(segment.clone())
     ));
 
@@ -261,6 +333,8 @@ where
             });
 
         let val_str = select! { Token::Str(s) => Value::String(s) };
+        // Allow unquoted identifiers as strings in table cells or specific contexts
+        let val_ident = select! { Token::Ident(s) => Value::String(s) };
 
         let array = value.clone()
             .separated_by(just(Token::Comma))
@@ -271,7 +345,7 @@ where
 
         let object_field = select! { Token::Str(s) => s }
             .then_ignore(just(Token::Colon))
-            .then(value);
+            .then(value.clone());
 
         let object = object_field
             .separated_by(just(Token::Comma))
@@ -280,14 +354,38 @@ where
             .delimited_by(just(Token::LBrace), just(Token::RBrace))
             .map(Value::Object);
 
+        // Table parser
+        let table_fields = select! { Token::Ident(s) => s }.or(select! { Token::Str(s) => s })
+            .separated_by(just(Token::Comma))
+            .collect::<Vec<_>>()
+            .delimited_by(just(Token::LBrace), just(Token::RBrace));
+
+        let table_row = value.clone()
+            .separated_by(just(Token::Comma))
+            .collect::<Vec<_>>();
+
+        let table_rows = table_row
+            .separated_by(just(Token::SemiColon))
+            .allow_trailing()
+            .collect::<Vec<_>>()
+            .delimited_by(just(Token::LBracket), just(Token::RBracket));
+
+        let table = just(Token::AtTable)
+            .ignore_then(table_fields)
+            .then_ignore(just(Token::Colon))
+            .then(table_rows)
+            .map(|(fields, rows)| Value::Table { fields, rows });
+
         choice((
             val_null,
             val_bool,
             val_neg_num,
             val_num,
             val_str,
+            val_ident,
             array,
-            object
+            object,
+            table
         ))
         .map_with(|val, e| AstSpanned::new(val, e.span()))
     })

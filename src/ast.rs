@@ -25,6 +25,27 @@ pub enum AssignOp {
     SubAssign, // -=
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum ComparisonOp {
+    Eq,    // =
+    Ne,    // !=
+    Gt,    // >
+    Lt,    // <
+    Ge,    // >=
+    Le,    // <=
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConditionExpr<'a> {
+    Comparison {
+        field: Cow<'a, str>,
+        op: ComparisonOp,
+        value: Spanned<Value<'a>>,
+    },
+    And(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
+    Or(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
+}
+
 /// 一个路径段，可以是标识符、带引号的字符串或索引。
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathSegment<'a> {
@@ -32,6 +53,7 @@ pub enum PathSegment<'a> {
     Quoted(Cow<'a, str>),
     Index(usize),
     Bracketed(Cow<'a, str>),
+    Condition(ConditionExpr<'a>),
 }
 
 /// 一个已解析的路径。
@@ -50,6 +72,10 @@ pub enum Value<'a> {
     String(Cow<'a, str>),
     Array(Vec<Spanned<Value<'a>>>),
     Object(Vec<(Cow<'a, str>, Spanned<Value<'a>>)>),
+    Table {
+        fields: Vec<Cow<'a, str>>,
+        rows: Vec<Vec<Spanned<Value<'a>>>>
+    },
 }
 
 /// 一条完整的 NAS 语句。
