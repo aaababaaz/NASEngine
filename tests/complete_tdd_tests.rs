@@ -375,12 +375,12 @@ fn test_complete_tdd_nested_context_block() {
 
 #[test]
 fn test_complete_tdd_unicode_support() {
-    let source = "角色.雪莱菜.生命值 = 100\n角色.雪莱菜.等级 = 5";
+    let source = "角色.雪 莱菜.生命值 = 100\n角色.雪 莱菜.等级 = 5";
 
     let expected_tokens = vec![
         Token::Ident("角色".to_string().into()),
         Token::Dot,
-        Token::Ident("雪莱菜".to_string().into()),
+        Token::Ident("雪 莱菜".to_string().into()),
         Token::Dot,
         Token::Ident("生命值".to_string().into()),
         Token::Assign,
@@ -388,7 +388,7 @@ fn test_complete_tdd_unicode_support() {
         Token::Newline,
         Token::Ident("角色".to_string().into()),
         Token::Dot,
-        Token::Ident("雪莱菜".to_string().into()),
+        Token::Ident("雪 莱菜".to_string().into()),
         Token::Dot,
         Token::Ident("等级".to_string().into()),
         Token::Assign,
@@ -413,7 +413,7 @@ fn test_complete_tdd_unicode_support() {
     // Use floats
     assert_eq!(final_state.to_json(), json!({
         "角色": {
-            "雪莱菜": {
+            "雪 莱菜": {
                 "生命值": 100.0,
                 "等级": 5.0
             }

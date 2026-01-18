@@ -96,7 +96,10 @@ pub fn execute(input: ExecutionInput) -> ExecutionOutput {
             let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
             ExecutionOutput { final_state: Some(state), error: None, diff: Some(diff), trace }
         },
-        Err(e) => ExecutionOutput { final_state: Some(state), error: Some(e), diff: None, trace },
+        Err(e) => {
+            let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
+            ExecutionOutput { final_state: Some(state), error: Some(e), diff: Some(diff), trace }
+        },
     }
 }
 
