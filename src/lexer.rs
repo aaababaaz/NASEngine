@@ -88,8 +88,14 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         just("@TABLE").to(RawToken::Token(Token::AtTable)),
     ));
 
+    // Modified ident_char to allow special characters like # and / inside identifiers
+    // This supports paths like "NPC角色.神圣#光辉.生命值" or "path//sub"
+    // Comments must now be strictly separated by whitespace if they follow an identifier,
+    // or start the line/file.
+    // The `choice` order below ensures that if we encounter "//" or "#" at the start of a token,
+    // it is parsed as a Comment. But if `ident` matches greedily, it consumes them.
     let ident_char = any().filter(|c: &char| {
-        !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | ';' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '/' | '#' | '>' | '<' | '@')
+        !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | ';' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '>' | '<' | '@')
     });
 
     let ident = ident_char.repeated().at_least(1).to_slice()
@@ -120,6 +126,25 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
     .map_with(|t, e| (t, e.span()))
     .repeated()
     .collect()
+}
+
+// Exported for testing directly
+pub fn chumsky_lexer_pipeline<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>> {
+    raw_lexer().map(|tokens| {
+        // This is a simplified version for testing that just strips RawToken wrappers
+        // and doesn't do indentation processing. Used by tests that want raw tokens.
+        tokens.into_iter().filter_map(|(rt, span)| match rt {
+            RawToken::Token(t) => Some((t, span)),
+            RawToken::Newline => Some((Token::Newline, span)),
+            RawToken::Comment(c) => Some((Token::Comment(c), span)),
+            RawToken::Whitespace(_) => None, // Skip whitespace in simplified view
+        }).collect()
+    })
+}
+
+// Expose the raw parser for tests that need it
+pub fn lexer<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>> {
+    chumsky_lexer_pipeline()
 }
 
 pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
@@ -242,3 +267,4 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
     Ok(result)
 }
+    

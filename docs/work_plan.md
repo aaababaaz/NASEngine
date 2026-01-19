@@ -19,7 +19,14 @@
 - [x] Schema validation for Table Cell Update (`const` constraints and type checks).
 - [x] Tests: `tests/table_schema_tests.rs` verifying type checks, const constraints, and row additions.
 
-## Phase 4: Optimization & Refinement [PENDING]
+## Phase 3.5: Robustness & Edge Cases [COMPLETED]
+- [x] Lexer support for `#` and `/` in identifiers.
+- [x] "Path DSL" Parser: exact whitespace reconstruction for unquoted paths.
+- [x] Fix unicode path handling (split by lexer, joined by parser or kept split if appropriate).
+- [x] Tests: `tests/parser_path_edge_cases.rs` for edge cases (`神圣#光辉`, spacing).
+
+## Phase 4: Optimization & Refinement [IN PROGRESS]
+- [x] Clean up of legacy tests and warnings (Lifetime warnings).
 - [ ] Optimization for large table queries (indexing).
 - [ ] Refinement of error messages.
-- [ ] Clean up of legacy tests and warnings.
+    

@@ -248,8 +248,12 @@ where
             for (i, (part, span)) in parts.iter().enumerate() {
                 if i > 0 {
                     let prev_end = parts[i-1].1.end;
+                    // Exact spacing preservation: if there's a gap between tokens, restore it.
                     if span.start > prev_end {
-                        s.push(' ');
+                        let gap = span.start - prev_end;
+                        for _ in 0..gap {
+                            s.push(' ');
+                        }
                     }
                 }
                 s.push_str(part);
@@ -421,3 +425,4 @@ pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'
         .then_ignore(any().repeated())
         .parse(stream).into_result().map_err(|e| format!("{:?}", e))
 }
+    

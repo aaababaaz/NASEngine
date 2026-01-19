@@ -65,11 +65,13 @@ pub struct ExecStep {
     pub comment: Option<String>,
 }
 
+#[derive(Debug)]
 pub struct ExecutionInput {
     pub script: String,
     pub initial_state: State,
 }
 
+#[derive(Debug)]
 pub struct ExecutionOutput {
     pub final_state: Option<State>,
     pub error: Option<NasError>,

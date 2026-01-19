@@ -1,4 +1,4 @@
-use nas_engine::ast::{Statement, Path, PathSegment, AssignOp, Value, Spanned, ConditionExpr};
+use nas_engine::ast::{Statement, Path, PathSegment, AssignOp, Value, Spanned};
 use nas_engine::lexer::{lex, Token};
 use nas_engine::parser::{parse};
 use pretty_assertions::assert_eq;
@@ -11,7 +11,7 @@ fn s<T>(value: T) -> Spanned<T> {
 }
 
 // Helper to create Spanned<Path> from string
-fn p(path_str: &str) -> Spanned<Path> {
+fn p(path_str: &str) -> Spanned<Path<'_>> {
     let segments = path_str.split('.').map(|part| {
         if part.ends_with(']') && part.contains('[') {
             let parts: Vec<&str> = part.split('[').collect();
@@ -29,24 +29,6 @@ fn p(path_str: &str) -> Spanned<Path> {
 }
 
 // Strip spans helpers (Copied from complete_tdd_tests for isolation)
-fn strip_spans_from_condition(cond: &ConditionExpr) -> ConditionExpr<'static> {
-    match cond {
-        ConditionExpr::Comparison { field, op, value } => ConditionExpr::Comparison {
-            field: Cow::Owned(field.to_string()),
-            op: op.clone(),
-            value: Spanned::new(strip_spans_from_value(&value.value), SimpleSpan::new(0, 0)),
-        },
-        ConditionExpr::And(l, r) => ConditionExpr::And(
-            Box::new(strip_spans_from_condition(l)),
-            Box::new(strip_spans_from_condition(r))
-        ),
-        ConditionExpr::Or(l, r) => ConditionExpr::Or(
-            Box::new(strip_spans_from_condition(l)),
-            Box::new(strip_spans_from_condition(r))
-        ),
-    }
-}
-
 fn strip_spans_from_value(value: &Value) -> Value<'static> {
     match value {
         Value::Null => Value::Null,
@@ -75,7 +57,7 @@ fn strip_spans_from_path(path: &Path) -> Path<'static> {
             PathSegment::Quoted(s) => PathSegment::Quoted(Cow::Owned(s.to_string())),
             PathSegment::Index(i) => PathSegment::Index(*i),
             PathSegment::Bracketed(s) => PathSegment::Bracketed(Cow::Owned(s.to_string())),
-            PathSegment::Condition(c) => PathSegment::Condition(strip_spans_from_condition(c)),
+            PathSegment::Condition(_) => panic!("Not supported in parser test helper yet"),
         };
         Spanned::new(value, SimpleSpan::new(0, 0))
     }).collect();

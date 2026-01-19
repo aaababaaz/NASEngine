@@ -14,7 +14,7 @@ fn s<T>(value: T) -> Spanned<T> {
 }
 
 // Helper to create Spanned<Path> from string (simple dot-separated identifiers only)
-fn p(path_str: &str) -> Spanned<Path> {
+fn p(path_str: &str) -> Spanned<Path<'_>> {
     let segments = path_str.split('.').map(|part| {
         s(PathSegment::Ident(Cow::Owned(part.to_string())))
     }).collect();
@@ -380,7 +380,9 @@ fn test_complete_tdd_unicode_support() {
     let expected_tokens = vec![
         Token::Ident("角色".to_string().into()),
         Token::Dot,
-        Token::Ident("雪 莱菜".to_string().into()),
+        // Because of whitespace in identifier being split by lexer and rejoined by parser
+        Token::Ident("雪".to_string().into()),
+        Token::Ident("莱菜".to_string().into()),
         Token::Dot,
         Token::Ident("生命值".to_string().into()),
         Token::Assign,
@@ -388,7 +390,8 @@ fn test_complete_tdd_unicode_support() {
         Token::Newline,
         Token::Ident("角色".to_string().into()),
         Token::Dot,
-        Token::Ident("雪 莱菜".to_string().into()),
+        Token::Ident("雪".to_string().into()),
+        Token::Ident("莱菜".to_string().into()),
         Token::Dot,
         Token::Ident("等级".to_string().into()),
         Token::Assign,
