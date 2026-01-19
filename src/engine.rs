@@ -548,6 +548,19 @@ fn validate_write(state: &State, path: &[PathSegment], value: &JsonValue, span: 
     let schema_node = get_schema_node(state, path);
     if let Some(node) = schema_node {
         if let Some(attr) = node.get("__attr") {
+            if let Some(constraint) = attr.get("constraint").and_then(|v| v.as_str()) {
+                if constraint.contains("required") && value.is_null() {
+                    return Err(NasError::single(ConstraintViolation {
+                        expected: Evidence::Constraint("required".to_string()),
+                        found: Evidence::Value(Value(value.clone())),
+                        context: Context::Validation("Required Check".to_string()),
+                        location: span_to_loc(span, source),
+                        source_line: None,
+                        current_context: None,
+                    }));
+                }
+            }
+
             if let Some(type_val) = attr.get("type").and_then(|v| v.as_str()) {
                 if type_val != "any" && !value.is_null() {
                     let valid = match type_val {

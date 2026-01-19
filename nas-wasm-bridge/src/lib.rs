@@ -1,5 +1,12 @@
 use wasm_bindgen::prelude::*;
-use nas_engine::{run, state::{State, to_jsonc_with_diff}};
+use nas_engine::{
+    execute,
+    State,
+    Value,
+    ExecutionInput,
+    create_report,
+    reporting::state_to_jsonc
+};
 
 #[wasm_bindgen]
 pub fn execute_nas(script: &str, state_json: &str) -> String {
@@ -9,13 +16,23 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
 
     let initial_state_json: serde_json::Value = serde_json::from_str(state_json)
         .unwrap_or_else(|_| serde_json::json!({}));
-    let initial_state = State::from_json(initial_state_json);
+    // Value wraps serde_json::Value, State wraps Value
+    let initial_state = State(Value(initial_state_json));
     
-    let output = run(script, initial_state);
+    let input = ExecutionInput {
+        script: script.to_string(),
+        initial_state,
+    };
+    
+    let output = execute(input);
+
+    let report = create_report(&output, script);
 
     let formatted_state = if let Some(state) = &output.final_state {
-        let diff = output.diff.as_ref().unwrap();
-        Some(to_jsonc_with_diff(state, diff))
+        // Retrieve schema for formatting if available
+        let full_json = state.to_full_json();
+        let schema = full_json.get("__nas__").and_then(|v| v.get("schema"));
+        Some(state_to_jsonc(&state.to_json(), schema, 0))
     } else {
         None
     };
@@ -24,9 +41,9 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
 
     let serializable_diff = output.diff.map(|diff| {
         serde_json::json!({
-            "added": diff.added.into_iter().map(|(p, v)| (p.to_string(), v)).collect::<serde_json::Map<String, serde_json::Value>>(),
-            "removed": diff.removed.into_iter().map(|(p, v)| (p.to_string(), v)).collect::<serde_json::Map<String, serde_json::Value>>(),
-            "modified": diff.modified.into_iter().map(|(p, v)| (p.to_string(), serde_json::to_value(v).unwrap())).collect::<serde_json::Map<String, serde_json::Value>>(),
+            "added": diff.added.into_iter().map(|(p, v)| (p.to_string(), v.0)).collect::<serde_json::Map<String, serde_json::Value>>(),
+            "removed": diff.removed.into_iter().map(|(p, v)| (p.to_string(), v.0)).collect::<serde_json::Map<String, serde_json::Value>>(),
+            "modified": diff.modified.into_iter().map(|(p, v)| (p.to_string(), serde_json::to_value((v.0.0, v.1.0)).unwrap())).collect::<serde_json::Map<String, serde_json::Value>>(),
         })
     });
 
@@ -35,6 +52,7 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
         "diff": serializable_diff,
         "error": output.error,
         "formatted_state": formatted_state,
+        "report": report,
     });
 
     serde_json::to_string(&result)
@@ -49,16 +67,16 @@ mod tests {
     #[test]
     fn test_execution() {
         let script = r#"
-            a.b = 10
-            a.c = "hello"
-        "#;
+a.b = 10
+a.c = "hello"
+"#;
         let initial_state = "{}";
         let result_json = execute_nas(script, initial_state);
         
         let result_value: serde_json::Value = serde_json::from_str(&result_json).unwrap();
 
         // Check for absence of errors
-        assert!(result_value["error"].is_null(), "Execution should not produce an error.");
+        assert!(result_value["error"].is_null(), "Execution should not produce an error. Got: {:?}", result_value["error"]);
         assert!(result_value.get("serialization_error").is_none(), "Serialization should not fail.");
 
         // Check the raw final state
@@ -71,6 +89,9 @@ mod tests {
 
         // Check that a formatted state string was produced
         assert!(result_value["formatted_state"].is_string(), "A formatted_state string should be present.");
+        
+        // Check that a report string was produced
+        assert!(result_value["report"].is_string(), "A report string should be present.");
     }
 
     #[test]
@@ -108,11 +129,13 @@ mod tests {
     fn test_schema_persistence() {
         // Step 1: Define a schema and initialize state
         let script1 = r#"
-            schema user:
-                name: required string
-                age: optional number
-            user.name = "Echo"
-        "#;
+__nas__.schema.user:
+    name.__attr.constraint = "required"
+    name.__attr.type = "string"
+    age.__attr.type = "number"
+
+user.name = "Echo"
+"#;
         let initial_state1 = "{}";
         let result_json1 = execute_nas(script1, initial_state1);
         let result_value1: serde_json::Value = serde_json::from_str(&result_json1).unwrap();

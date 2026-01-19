@@ -52,7 +52,7 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     String::from_utf8_lossy(&buffer).to_string()
 }
 
-fn state_to_jsonc(val: &JsonValue, schema: Option<&JsonValue>, indent: usize) -> String {
+pub fn state_to_jsonc(val: &JsonValue, schema: Option<&JsonValue>, indent: usize) -> String {
     let indent_str = "  ".repeat(indent);
     match val {
         JsonValue::Object(map) => {

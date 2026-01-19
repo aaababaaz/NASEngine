@@ -27,9 +27,7 @@ pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement
     let tokens = lex(input)?;
     let len = input.len();
     let eoi = SimpleSpan::new(len, len);
-
     let stream = make_token_stream(tokens, eoi);
-
     let result = parser().parse(stream);
 
     result.into_result().map_err(|errs| {
@@ -37,18 +35,14 @@ pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement
         let violations = errs.into_iter().map(|e| {
             let span = e.span();
             let (line_idx, col_idx) = source.get_offset_line(span.start).map(|(_, l, c)| (l, c)).unwrap_or((0, 0));
-
-            // Extract the source line content safely
             let source_line = input.lines().nth(line_idx).map(|s| s.to_string());
-
-            // Map Chumsky expected tokens to Evidence
             let expected_desc = e.expected().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(", ");
             let found_desc = e.found().map(|t| t.to_string()).unwrap_or_else(|| "EndOfInput".to_string());
 
             ConstraintViolation {
                 expected: Evidence::Token(expected_desc),
                 found: Evidence::Token(found_desc),
-                context: Context::Parsing("Syntax Error".to_string()),
+                context: Context::Parsing("Statement".to_string()),
                 location: Location { line: line_idx + 1, column: col_idx + 1, offset: span.start },
                 source_line,
                 current_context: None,
@@ -58,20 +52,11 @@ pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement
     })
 }
 
-// Export for testing
 pub fn make_token_stream<'a>(
     tokens: Vec<(Token<'a>, Span)>,
     eoi: Span,
 ) -> impl ValueInput<'a, Token = Token<'a>, Span = Span> {
     Stream::from_iter(tokens.into_iter()).map(eoi, |(t, s)| (t, s))
-}
-
-// Export for testing
-pub fn statements_parser<'a, I>() -> impl Parser<'a, I, Vec<AstSpanned<Statement<'a>>>, ParseErr<'a>> + Clone
-where
-    I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
-{
-    parser()
 }
 
 type ParseErr<'a> = extra::Err<Rich<'a, Token<'a>, Span>>;
@@ -117,11 +102,8 @@ where
         let comment_stmt = select! { Token::Comment(c) => c.to_string() }
             .map(Statement::Comment);
 
-        // Allow standalone newlines (empty lines) as no-op
         let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline).ignored().map(|_| Statement::Comment("".to_string()));
 
-        // Fix: Use Eof or Newline as terminator, but consume Newline and Peek Eof
-        // `just(Token::Eof).rewind()` checks for EOF without consuming it.
         let stmt_terminator = just(Token::Newline).repeated().at_least(1)
             .or(just(Token::Eof).rewind().ignored());
 
@@ -142,7 +124,6 @@ where
             .map_with(|val, e| AstSpanned::new(val, e.span()))
             .then_ignore(stmt_terminator.clone());
 
-        // Block does NOT require Newline terminator, but optionally accepts them
         let block_full = block
             .map_with(|val, e| AstSpanned::new(val, e.span()))
             .then_ignore(just(Token::Newline).repeated());
@@ -156,16 +137,13 @@ where
     })
     .repeated()
     .collect::<Vec<_>>()
-    // Filter out dummy empty lines
     .map(|stmts| stmts.into_iter().filter(|s| match &s.value {
         Statement::Comment(c) if c.is_empty() => false,
         _ => true,
     }).collect())
-    // Require strict end of input (Token::Eof)
     .then_ignore(just(Token::Eof))
 }
 
-// Condition Expression Parser (v1.4 - Phase 2)
 fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, ParseErr<'a>> + Clone
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
@@ -180,14 +158,13 @@ where
             just(Token::Ge).to(ComparisonOp::Ge),
             just(Token::Le).to(ComparisonOp::Le),
         ));
-        let value = value_parser(); // Spanned<Value>
+        let value = value_parser();
 
         let comparison = field.then(op).then(value)
             .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value });
 
         let atom = comparison;
 
-        // AND has higher precedence than OR (binds tighter)
         let logic_and = atom.clone()
             .foldl(just(Token::And).ignore_then(atom).repeated(), |l, r| {
                 ConditionExpr::And(Box::new(l), Box::new(r))
@@ -202,7 +179,6 @@ where
     })
 }
 
-// Path Parser
 fn path_segment_parser<'a, I>() -> impl Parser<'a, I, AstSpanned<PathSegment<'a>>, ParseErr<'a>> + Clone
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
@@ -248,7 +224,6 @@ where
             for (i, (part, span)) in parts.iter().enumerate() {
                 if i > 0 {
                     let prev_end = parts[i-1].1.end;
-                    // Exact spacing preservation: if there's a gap between tokens, restore it.
                     if span.start > prev_end {
                         let gap = span.start - prev_end;
                         for _ in 0..gap {
@@ -298,7 +273,7 @@ where
     let component = choice((
         bracket_index,
         bracket_key,
-        bracket_condition, // v1.4 New
+        bracket_condition,
         dot.clone().ignore_then(segment.clone())
     ));
 
@@ -333,7 +308,6 @@ where
             });
 
         let val_str = select! { Token::Str(s) => Value::String(s) };
-        // Allow unquoted identifiers as strings in table cells or specific contexts
         let val_ident = select! { Token::Ident(s) => Value::String(s) };
 
         let array = value.clone()
@@ -354,7 +328,6 @@ where
             .delimited_by(just(Token::LBrace), just(Token::RBrace))
             .map(Value::Object);
 
-        // Table parser
         let table_fields = select! { Token::Ident(s) => s }.or(select! { Token::Str(s) => s })
             .separated_by(just(Token::Comma))
             .collect::<Vec<_>>()
@@ -376,7 +349,9 @@ where
             .then(table_rows)
             .map(|(fields, rows)| Value::Table { fields, rows });
 
+        // FIX: Prioritize table over val_ident to ensure @TABLE is parsed correctly
         choice((
+            table,
             val_null,
             val_bool,
             val_neg_num,
@@ -385,26 +360,18 @@ where
             val_ident,
             array,
             object,
-            table
         ))
         .map_with(|val, e| AstSpanned::new(val, e.span()))
     })
 }
 
-// --- Helpers for Testing ---
-
-pub fn quoted_path_parser<'a>() -> impl Parser<'a, &'a str, AstSpanned<PathSegment<'a>>, extra::Err<Rich<'a, char>>> + Clone {
-    chumsky::primitive::custom::<_, _, _, extra::Err<Rich<'a, char>>>(|_inp| {
-        Err(Rich::custom(SimpleSpan::new(0,0), "Use full parser for testing"))
-    })
-}
-
+// Helpers for testing
 pub fn test_parse_path<'a>(input: &'a str) -> Result<AstSpanned<Path<'a>>, String> {
     let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
     let len = input.len();
     let stream = Stream::from_iter(tokens.into_iter()).map(SimpleSpan::new(len, len), |(t, s)| (t, s));
     path_parser_internal()
-        .then_ignore(any().repeated()) // Helper still lazy
+        .then_ignore(any().repeated())
         .parse(stream).into_result().map_err(|e| format!("{:?}", e))
 }
 
@@ -425,4 +392,4 @@ pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'
         .then_ignore(any().repeated())
         .parse(stream).into_result().map_err(|e| format!("{:?}", e))
 }
-    
+        

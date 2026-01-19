@@ -2,7 +2,6 @@
 //! 处理文本输入，生成 Token 流，并处理缩进逻辑。
 
 use chumsky::prelude::*;
-// use crate::token::{Token, Span}; // Removed to avoid conflict
 use chumsky::text::Char;
 use std::borrow::Cow;
 use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
@@ -79,6 +78,7 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         just('}').to(RawToken::Token(Token::RBrace)),
     ));
 
+    // Keyword parser: explicitly match @TABLE
     let keyword = choice((
         text::keyword("null").to(RawToken::Token(Token::Null)),
         text::keyword("true").to(RawToken::Token(Token::Bool(true))),
@@ -88,12 +88,7 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         just("@TABLE").to(RawToken::Token(Token::AtTable)),
     ));
 
-    // Modified ident_char to allow special characters like # and / inside identifiers
-    // This supports paths like "NPC角色.神圣#光辉.生命值" or "path//sub"
-    // Comments must now be strictly separated by whitespace if they follow an identifier,
-    // or start the line/file.
-    // The `choice` order below ensures that if we encounter "//" or "#" at the start of a token,
-    // it is parsed as a Comment. But if `ident` matches greedily, it consumes them.
+    // FIX: Ident chars must strictly exclude '@' to prevent consuming '@TABLE' as an Ident
     let ident_char = any().filter(|c: &char| {
         !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | ';' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '>' | '<' | '@')
     });
@@ -116,11 +111,11 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         comment,
         newline,
         whitespace,
+        keyword, // Keywords MUST be checked before ident
         num,
         string,
         op,
         ctrl,
-        keyword,
         ident,
     ))
     .map_with(|t, e| (t, e.span()))
@@ -131,18 +126,15 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
 // Exported for testing directly
 pub fn chumsky_lexer_pipeline<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>> {
     raw_lexer().map(|tokens| {
-        // This is a simplified version for testing that just strips RawToken wrappers
-        // and doesn't do indentation processing. Used by tests that want raw tokens.
         tokens.into_iter().filter_map(|(rt, span)| match rt {
             RawToken::Token(t) => Some((t, span)),
             RawToken::Newline => Some((Token::Newline, span)),
             RawToken::Comment(c) => Some((Token::Comment(c), span)),
-            RawToken::Whitespace(_) => None, // Skip whitespace in simplified view
+            RawToken::Whitespace(_) => None,
         }).collect()
     })
 }
 
-// Expose the raw parser for tests that need it
 pub fn lexer<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>> {
     chumsky_lexer_pipeline()
 }
@@ -267,4 +259,4 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
     Ok(result)
 }
-    
+        
