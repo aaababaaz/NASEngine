@@ -10,9 +10,12 @@ pub mod parser;
 pub mod token;
 pub mod value;
 pub mod reporting;
+pub mod toon;
 
-pub use engine::{execute, ExecutionInput, ExecutionOutput, State, StateDiff};
+// Re-export core items
+pub use engine::{execute, ExecutionInput, ExecutionOutput, State, StateDiff, TraceEvent, ExecStep};
 pub use parser::NasParser;
 pub use value::Value;
 pub use error::{NasError, ConstraintViolation, Evidence, SchemaType};
 pub use reporting::create_report;
+        

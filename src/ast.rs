@@ -44,7 +44,6 @@ pub enum ConditionExpr<'a> {
         op: ComparisonOp,
         value: Spanned<Value<'a>>,
     },
-    // 支持逻辑组合（满足现有测试用例的需求）
     And(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
     Or(Box<ConditionExpr<'a>>, Box<ConditionExpr<'a>>),
 }
@@ -56,7 +55,7 @@ pub enum PathSegment<'a> {
     Quoted(Cow<'a, str>),
     Index(usize),
     Bracketed(Cow<'a, str>),
-    Condition(ConditionExpr<'a>), // v1.4 新增
+    Condition(ConditionExpr<'a>),
 }
 
 /// 一个已解析的路径。
@@ -84,14 +83,14 @@ pub enum Value<'a> {
 /// 一条完整的 NAS 语句。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement<'a> {
-    /// 赋值操作: `path = value`, `path += value`, `path -= value`
+    /// 赋值操作
     Assignment {
         path: Spanned<Path<'a>>,
         op: AssignOp,
         value: Spanned<Value<'a>>,
         comment: Option<String>,
     },
-    /// 上下文块: `path: { ... statements ... }`
+    /// 上下文块
     Block {
         path: Spanned<Path<'a>>,
         statements: Vec<Spanned<Statement<'a>>>,
@@ -99,4 +98,7 @@ pub enum Statement<'a> {
     },
     /// 注释
     Comment(String),
+    /// 解析错误 (Panic Recovery)
+    ParseError(String),
 }
+    

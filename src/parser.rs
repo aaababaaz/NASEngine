@@ -1,12 +1,16 @@
 //! NAS 解析器。
-//!
-//! v1.3: 使用 Token 流作为输入。
-//! v1.4: 支持 Table 类型和条件路径。
 
 use crate::ast::{AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Statement, Value, Spanned as AstSpanned};
 use crate::token::{Token, Span};
 use crate::lexer::lex;
-use chumsky::{prelude::*, extra, input::{Stream, ValueInput, MapExtra}};
+use chumsky::prelude::*;
+use chumsky::input::{Stream, ValueInput, MapExtra, Input};
+use chumsky::primitive::{any, just, choice};
+use chumsky::recursive::recursive;
+use chumsky::select;
+use chumsky::Parser;
+use chumsky::span::SimpleSpan;
+use chumsky::error::Rich;
 use std::borrow::Cow;
 use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
 use ariadne::Source;
@@ -23,33 +27,49 @@ impl NasParser {
     }
 }
 
-pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
-    let tokens = lex(input)?;
+pub fn parse_recovery<'a>(input: &'a str) -> (Option<Vec<AstSpanned<Statement<'a>>>>, Option<NasError>) {
+    let tokens = match lex(input) {
+        Ok(t) => t,
+        Err(e) => return (None, Some(e)),
+    };
     let len = input.len();
     let eoi = SimpleSpan::new(len, len);
     let stream = make_token_stream(tokens, eoi);
-    let result = parser().parse(stream);
 
-    result.into_result().map_err(|errs| {
+    let (stmts, errs) = parser().parse(stream).into_output_errors();
+
+    let nas_error = if errs.is_empty() {
+        None
+    } else {
         let source = Source::from(input);
-        let violations = errs.into_iter().map(|e| {
+        let violations = errs.into_iter().map(|e: Rich<'a, Token<'a>, Span>| {
             let span = e.span();
             let (line_idx, col_idx) = source.get_offset_line(span.start).map(|(_, l, c)| (l, c)).unwrap_or((0, 0));
-            let source_line = input.lines().nth(line_idx).map(|s| s.to_string());
             let expected_desc = e.expected().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(", ");
-            let found_desc = e.found().map(|t| t.to_string()).unwrap_or_else(|| "EndOfInput".to_string());
+            let found_desc = e.found().map(|t: &Token<'a>| t.to_string()).unwrap_or_else(|| "EndOfInput".to_string());
 
             ConstraintViolation {
                 expected: Evidence::Token(expected_desc),
                 found: Evidence::Token(found_desc),
                 context: Context::Parsing("Statement".to_string()),
                 location: Location { line: line_idx + 1, column: col_idx + 1, offset: span.start },
-                source_line,
+                source_line: None,
                 current_context: None,
             }
         }).collect();
-        NasError { violations }
-    })
+        Some(NasError { violations })
+    };
+
+    (stmts, nas_error)
+}
+
+pub fn parse<'a>(input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
+    let (stmts, err) = parse_recovery(input);
+    if let Some(e) = err {
+        Err(e)
+    } else {
+        Ok(stmts.unwrap_or_default())
+    }
 }
 
 pub fn make_token_stream<'a>(
@@ -71,7 +91,26 @@ where
         just(Token::Assign).to(AssignOp::Assign),
     ));
 
-    recursive(|stmt| {
+    // Structure markers included only for completeness but generally handled by Block logic.
+    let indent_token = select! { Token::Indent(_) => Statement::Comment("".to_string()) }
+        .map_with(|val, e| AstSpanned::new(val, e.span()));
+    let dedent_token = select! { Token::Dedent(_) => Statement::Comment("".to_string()) }
+        .map_with(|val, e| AstSpanned::new(val, e.span()));
+
+    let garbage_block_parser = recursive(|g| {
+        let safe_token = any().filter(|t| !matches!(t, Token::Indent(_) | Token::Dedent(_))).ignored();
+        select!{ Token::Indent(_) => () }
+            .then(choice((safe_token, g)).repeated())
+            .then(select!{ Token::Dedent(_) => () })
+            .ignored()
+    });
+
+    let stmt_inner = recursive(|stmt| {
+        let ignorable = choice((
+            just(Token::Newline).ignored(),
+            select! { Token::Comment(_) => () },
+        ));
+
         let assignment = path_parser_internal()
             .then(assign_op)
             .then(value_parser())
@@ -82,16 +121,22 @@ where
                 comment: None,
             });
 
-        let ignorable = choice((
-            just(Token::Newline).ignored(),
-            select! { Token::Comment(_) => () },
-        ));
-
         let block = path_parser_internal()
             .then_ignore(just(Token::Colon))
             .then_ignore(ignorable.repeated())
             .then_ignore(select! { Token::Indent(_) => () })
-            .then(stmt.clone().repeated().collect())
+            .then(
+                stmt.clone()
+                .recover_with(skip_then_retry_until(
+                    any().ignored(),
+                    choice((
+                        just(Token::Newline).ignored(),
+                        select!{ Token::Dedent(_) => () }.rewind().ignored(), // Crucial: Peek dedent, don't consume it on skip!
+                        just(Token::Eof).ignored(),
+                    ))
+                ))
+                .repeated().collect()
+            )
             .then_ignore(select! { Token::Dedent(_) => () })
             .map(|(path, statements)| Statement::Block {
                 path,
@@ -102,7 +147,11 @@ where
         let comment_stmt = select! { Token::Comment(c) => c.to_string() }
             .map(Statement::Comment);
 
-        let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline).ignored().map(|_| Statement::Comment("".to_string()));
+        // Fix type inference issue with explicit closure annotation or better construction
+        let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline)
+            .ignored()
+            .map(|_| Statement::Comment("".to_string()))
+            .map_with(|val, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(val, e.span()));
 
         let stmt_terminator = just(Token::Newline).repeated().at_least(1)
             .or(just(Token::Eof).rewind().ignored());
@@ -128,13 +177,44 @@ where
             .map_with(|val, e| AstSpanned::new(val, e.span()))
             .then_ignore(just(Token::Newline).repeated());
 
+        let garbage_line = any()
+            .filter(|t| !matches!(t, Token::Dedent(_) | Token::Indent(_) | Token::Newline))
+            .repeated().at_least(1).collect::<Vec<_>>()
+            .then_ignore(just(Token::Newline).or(just(Token::Eof)))
+            .map_with(|tokens: Vec<Token<'a>>, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| {
+                let text: String = tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
+                let is_key_colon = tokens.last().map(|t| matches!(t, Token::Colon)).unwrap_or(false);
+                let msg = if is_key_colon {
+                    format!("POSSIBLE_EMPTY_BLOCK: {}", text)
+                } else {
+                    format!("Unrecognized syntax: `{}`.", text)
+                };
+                AstSpanned::new(Statement::ParseError(msg), e.span())
+            });
+
+        let garbage_block_stmt = garbage_block_parser.clone()
+            .map_with(|_, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(Statement::ParseError("Unexpected indentation block.".to_string()), e.span()));
+
         choice((
             assignment_full,
             block_full,
             comment_full,
-            empty_line.map_with(|val, e| AstSpanned::new(val, e.span())),
+            empty_line,
+            garbage_block_stmt,
+            garbage_line,
         ))
-    })
+    });
+
+    // Root parser needs to handle top-level structure markers if they appear, though block parser handles them internally.
+    choice((
+        indent_token,
+        dedent_token,
+        stmt_inner,
+    ))
+    .recover_with(skip_then_retry_until(
+        any().ignored(),
+        just(Token::Newline).ignored()
+    ))
     .repeated()
     .collect::<Vec<_>>()
     .map(|stmts| stmts.into_iter().filter(|s| match &s.value {
@@ -143,6 +223,37 @@ where
     }).collect())
     .then_ignore(just(Token::Eof))
 }
+
+// Helpers for testing
+pub fn test_parse_path<'a>(input: &'a str) -> Result<AstSpanned<Path<'a>>, String> {
+    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
+    let len = input.len();
+    let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
+    path_parser_internal()
+        .then_ignore(any().repeated())
+        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+}
+
+pub fn test_parse_value<'a>(input: &'a str) -> Result<AstSpanned<Value<'a>>, String> {
+    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
+    let len = input.len();
+    let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
+    value_parser()
+        .then_ignore(any().repeated())
+        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+}
+
+pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'a>>, String> {
+    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
+    let len = input.len();
+    let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
+    path_segment_parser()
+        .then_ignore(any().repeated())
+        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+}
+
+// ... internal parser functions from previous turn (path_segment_parser, condition_expr_parser, path_parser_internal, value_parser) ...
+// INCLUDING THEM FULLY TO AVOID "NO ... in parser" errors.
 
 fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, ParseErr<'a>> + Clone
 where
@@ -335,6 +446,7 @@ where
 
         let table_row = value.clone()
             .separated_by(just(Token::Comma))
+            .at_least(1)
             .collect::<Vec<_>>();
 
         let table_rows = table_row
@@ -349,7 +461,6 @@ where
             .then(table_rows)
             .map(|(fields, rows)| Value::Table { fields, rows });
 
-        // FIX: Prioritize table over val_ident to ensure @TABLE is parsed correctly
         choice((
             table,
             val_null,
@@ -363,33 +474,5 @@ where
         ))
         .map_with(|val, e| AstSpanned::new(val, e.span()))
     })
-}
-
-// Helpers for testing
-pub fn test_parse_path<'a>(input: &'a str) -> Result<AstSpanned<Path<'a>>, String> {
-    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
-    let len = input.len();
-    let stream = Stream::from_iter(tokens.into_iter()).map(SimpleSpan::new(len, len), |(t, s)| (t, s));
-    path_parser_internal()
-        .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
-}
-
-pub fn test_parse_value<'a>(input: &'a str) -> Result<AstSpanned<Value<'a>>, String> {
-    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
-    let len = input.len();
-    let stream = Stream::from_iter(tokens.into_iter()).map(SimpleSpan::new(len, len), |(t, s)| (t, s));
-    value_parser()
-        .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
-}
-
-pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'a>>, String> {
-    let tokens = lex(input).map_err(|e| format!("{:?}", e))?;
-    let len = input.len();
-    let stream = Stream::from_iter(tokens.into_iter()).map(SimpleSpan::new(len, len), |(t, s)| (t, s));
-    path_segment_parser()
-        .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
 }
         

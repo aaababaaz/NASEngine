@@ -31,11 +31,11 @@ fn test_mixed_chaining() {
     let segments = result.value.segments;
     assert_eq!(segments.len(), 6);
     match &segments[2].value {
-        PathSegment::Index(0) => {},
+        PathSegment::Index(i) => assert_eq!(*i, 0),
         _ => panic!("Expected Index(0) at [2], got {:?}", segments[2].value),
     }
     match &segments[4].value {
-        PathSegment::Index(0) => {},
+        PathSegment::Index(i) => assert_eq!(*i, 0),
         _ => panic!("Expected Index(0) at [4], got {:?}", segments[4].value),
     }
 }

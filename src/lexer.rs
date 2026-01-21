@@ -259,4 +259,4 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
     Ok(result)
 }
-        
+    

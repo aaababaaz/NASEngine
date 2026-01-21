@@ -452,6 +452,9 @@ c = 2
 
 #[test]
 fn should_handle_script_not_with_initial_indentation() {
+    // This test script starts with indentation.
+    // The new lexer logic strips base indentation (2 spaces here).
+    // So the tokens should be flattened to base level.
     let script = r#"
   // This script starts with an indentation level.
   a = 1
@@ -548,3 +551,4 @@ fn should_tokenize_schema_keywords_and_types() {
     let actual_tokens = lex_script(script);
     assert_tokens_eq(actual_tokens, expected_tokens);
 }
+    

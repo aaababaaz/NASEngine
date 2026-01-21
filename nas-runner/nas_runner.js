@@ -26,6 +26,26 @@
         return;
     }
 
+    // --- 2. State Helper (Backtracking) ---
+    const getLastValidNasState = async (start_message_id) => {
+        // [Logic Fix] Handle undefined start_message_id for rollback context
+        if (start_message_id === undefined || start_message_id === null) {
+            const chat = getChatMessages({ include_swipes: false });
+            if (!chat || chat.length === 0) return {};
+            start_message_id = chat.length - 1;
+        }
+
+        for (let i = start_message_id; i >= 0; i--) {
+            const message = getChatMessages(i, { include_swipes: false }).at(-1);
+            if (message?.data?.__nas_state__) {
+                console.log(`[NAS-Runner] Found last valid state at message_id: ${i}`);
+                return message.data.__nas_state__;
+            }
+        }
+        console.log('[NAS-Runner] No prior valid state found. Starting fresh.');
+        return {};
+    };
+
     // --- 3. Initialization Logic for [NAS_InitVar] (Mimicking MagVarUpdate) ---
     const initializeNasState = async () => {
         console.log('[NAS-Runner] Initializing schemas from [NAS_InitVar] lorebooks...');
@@ -72,19 +92,37 @@
         }
     };
 
+    // --- 4. Event: Generation Started (FIX FOR SWIPES) ---
+    const onGenerationStarted = async () => {
+        // Re-run schema initialization
+        await initializeNasState();
 
-    // --- 4. State Management Logic ---
+        // Identify the anchor message (the last one in current chat)
+        const chat = getChatMessages({ include_swipes: false });
+        const lastMsgIndex = chat.length - 1;
 
-    const getLastValidNasState = async (start_message_id) => {
-        for (let i = start_message_id; i >= 0; i--) {
-            const message = getChatMessages(i, { include_swipes: false }).at(-1);
-            if (message?.data?.__nas_state__) {
-                console.log(`[NAS-Runner] Found last valid state at message_id: ${i}`);
-                return message.data.__nas_state__;
-            }
-        }
-        console.log('[NAS-Runner] No prior valid state found. Starting fresh.');
-        return {};
+        console.log(`[NAS-Runner] Generation Started. Rolling back context to state of msg #${lastMsgIndex}`);
+
+        // Rollback state to that message
+        const cleanState = await getLastValidNasState(lastMsgIndex);
+
+        // Update Chat Variables to reset context for the LLM
+        await updateVariablesWith(vars => {
+            const v = vars || {};
+            // Restore persistent memory (State)
+            v.nas_output = (cleanState && Object.keys(cleanState).length > 0)
+                ? JSON.stringify(cleanState, null, 2)
+                : "{}";
+
+            // [Logic Change] Do NOT clear nas_error/nas_report here.
+            // If the user just sent a message that caused an error, clearing it here would
+            // hide it from the user immediately because Generation starts right after Message Received.
+            // Cleanup is now handled solely by handleNasInMessage at the start of a new run.
+
+            return v;
+        }, { type: 'chat' });
+
+        console.log('[NAS-Runner] Chat variables rolled back (Volatiles preserved).');
     };
 
     // --- 5. Message Handling Logic ---
@@ -94,41 +132,45 @@
         const chat_message = getChatMessages(message_id, { include_swipes: false }).at(-1);
         if (!chat_message) return;
 
+        // [Fix] Clear volatile variables for the current run start
+        // This ensures that when a new script runs, we don't see old errors.
         await updateVariablesWith(existingChatVars => {
             const newChatVars = existingChatVars || {};
             let changed = false;
             if (newChatVars.nas_error) { newChatVars.nas_error = null; changed = true; }
             if (newChatVars.nas_delta_output) { newChatVars.nas_delta_output = null; changed = true; }
+            if (newChatVars.nas_report) { newChatVars.nas_report = null; changed = true; }
             return changed ? newChatVars : null;
         }, { type: 'chat' });
 
-        const nasRegex = /```nas\n([\s\S]+?)\n```/g;
+        // [Fix] More permissive regex
+        const nasRegex = /```nas\s+([\s\S]+?)\s*```/gi;
         const scripts = [];
         let match;
         while ((match = nasRegex.exec(chat_message.message)) !== null) {
             scripts.push(match[1]);
         }
 
+        const lastState = await getLastValidNasState(message_id - 1);
+
         if (scripts.length > 0) {
             const fullScript = scripts.join('\n\n');
             console.log('[NAS-Runner] Detected NAS script in message_id:', message_id);
 
             try {
-                const lastState = await getLastValidNasState(message_id - 1);
-
                 const currentState = {
                     ...lastState,
                     __nas__: {
-                        ...(lastState.__nas__ || {}),
-                        schemas: {
-                            ...(lastState.__nas__?.schemas || {}),
-                            ...(nasSchemas.schemas || {}),
+                        ...(lastState.__nas__ || {}), // Preserve schemas from previous runs
+                        // [Fix] Singular 'schema' to match engine spec
+                        schema: {
+                            ...(lastState.__nas__?.schema || {}),
+                            ...(nasSchemas.schema || {}),
                         }
                     },
                 };
 
-                // FIX: Do NOT wrap in { root: currentState }. Pass currentState directly.
-                // The Rust engine expects the raw state object.
+                // FIX: Pass empty object directly, do not wrap in { root: {} }
                 const currentStateJson = JSON.stringify(currentState);
 
                 console.log('[NAS-Runner] Executing with state:', currentStateJson);
@@ -174,11 +216,24 @@
                 console.error('[NAS-Runner] Critical error during WASM execution:', e);
                 toastr.error('A critical error occurred in the NAS WASM module.', 'NAS Runner Error');
             }
+        } else {
+            // [Fix] Propagate state forward if no script
+            if (lastState && Object.keys(lastState).length > 0) {
+                 await updateVariablesWith(existingMsgVars => {
+                    const newVars = existingMsgVars || {};
+                    if (!newVars.__nas_state__) {
+                        newVars.__nas_state__ = lastState;
+                        console.log('[NAS-Runner] Propagating state forward.');
+                    }
+                    return newVars;
+                }, { type: 'message', message_id: message_id });
+            }
         }
     };
 
     eventOn(tavern_events.MESSAGE_RECEIVED, handleNasInMessage);
-    eventOn(tavern_events.GENERATION_STARTED, initializeNasState);
+    // [Fix] Hook generation start for rollback
+    eventOn(tavern_events.GENERATION_STARTED, onGenerationStarted);
 
     await initializeNasState();
 
@@ -186,4 +241,3 @@
     toastr.success('NAS Runner is active and initialized.', 'NAS Runner');
 
 })();
-        

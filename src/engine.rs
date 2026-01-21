@@ -3,14 +3,13 @@
 use crate::ast::{AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Spanned, Statement, Span};
 use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location, SchemaType};
 use crate::value::Value;
-use crate::parser::parse;
+use crate::parser::parse_recovery;
 use serde_json::Value as JsonValue;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use ariadne::Source;
 use std::borrow::Cow;
 
-/// 执行状态封装
 #[derive(Debug, Clone, PartialEq)]
 pub struct State(pub Value);
 
@@ -20,7 +19,6 @@ impl State {
     }
 
     pub fn to_json(&self) -> JsonValue {
-        // Filter __nas__
         let mut v = self.0.0.clone();
         if let Some(obj) = v.as_object_mut() {
             obj.remove("__nas__");
@@ -33,7 +31,6 @@ impl State {
     }
 }
 
-/// 状态差异对象
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StateDiff {
     pub added: HashMap<String, Value>,
@@ -55,14 +52,21 @@ impl StateDiff {
     }
 }
 
-/// 执行步骤记录
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecStep {
     pub line: usize,
+    pub path: String, // Full path
     pub code: String,
     pub old_val: String,
     pub new_val: String,
     pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TraceEvent {
+    Success(ExecStep),
+    Failure(ConstraintViolation),
+    Warning(String, usize, String),
 }
 
 #[derive(Debug)]
@@ -76,33 +80,64 @@ pub struct ExecutionOutput {
     pub final_state: Option<State>,
     pub error: Option<NasError>,
     pub diff: Option<StateDiff>,
-    pub trace: Vec<ExecStep>,
+    pub trace: Vec<TraceEvent>,
 }
 
 pub fn execute(input: ExecutionInput) -> ExecutionOutput {
+    execute_internal(input)
+}
+
+fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
     let mut state = input.initial_state.clone();
     let mut trace = Vec::new();
+    let mut violations = Vec::new();
 
-    // 1. Parse
-    let ast = match parse(&input.script) {
-        Ok(ast) => ast,
-        Err(e) => return ExecutionOutput { final_state: None, error: Some(e), diff: None, trace },
-    };
+    let atomic = is_atomic(&state);
 
-    // 2. Execute
+    let (ast_opt, parse_err) = parse_recovery(&input.script);
+
+    if let Some(e) = parse_err {
+        for v in e.violations {
+            trace.push(TraceEvent::Failure(v.clone()));
+            violations.push(v);
+        }
+        if atomic {
+             let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
+             return ExecutionOutput { final_state: Some(state), error: Some(NasError { violations }), diff: Some(diff), trace };
+        }
+    }
+
+    let ast = ast_opt.unwrap_or_default();
+
     let source = Source::from(input.script.as_str());
     let mut context_stack = Vec::new();
 
-    match execute_block(&mut state, &ast, &mut context_stack, &source, &input.script, &mut trace) {
-        Ok(_) => {
-            let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
-            ExecutionOutput { final_state: Some(state), error: None, diff: Some(diff), trace }
-        },
-        Err(e) => {
-            let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
-            ExecutionOutput { final_state: Some(state), error: Some(e), diff: Some(diff), trace }
-        },
+    let exec_res = execute_block(
+        &mut state,
+        &ast,
+        &mut context_stack,
+        &source,
+        &input.script,
+        &mut trace,
+        &mut violations,
+        atomic
+    );
+
+    let final_error = if violations.is_empty() { None } else { Some(NasError { violations }) };
+    let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
+
+    match exec_res {
+        Ok(_) => ExecutionOutput { final_state: Some(state), error: final_error, diff: Some(diff), trace },
+        Err(_) => ExecutionOutput { final_state: Some(state), error: final_error, diff: Some(diff), trace },
     }
+}
+
+fn is_atomic(state: &State) -> bool {
+    state.0.get("__nas__")
+        .and_then(|n| n.get("settings"))
+        .and_then(|s| s.get("transaction_atomic_mode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
 }
 
 fn compute_diff(old: &JsonValue, new: &JsonValue) -> StateDiff {
@@ -161,91 +196,119 @@ fn execute_block<'a>(
     context: &mut Vec<PathSegment<'a>>,
     source: &Source<&str>,
     script_str: &str,
-    trace: &mut Vec<ExecStep>,
+    trace: &mut Vec<TraceEvent>,
+    violations: &mut Vec<ConstraintViolation>,
+    atomic: bool,
 ) -> Result<(), NasError> {
+
     for stmt in statements {
-        match &stmt.value {
+        if let Statement::ParseError(msg) = &stmt.value {
+            let context_str = path_to_string(context);
+
+            if msg.starts_with("POSSIBLE_EMPTY_BLOCK:") {
+                let code = msg.strip_prefix("POSSIBLE_EMPTY_BLOCK: ").unwrap_or("?");
+                trace.push(TraceEvent::Warning(format!("Empty block: {}", code), span_to_loc(stmt.span, source).line, context_str));
+                continue;
+            }
+
+            let violation = ConstraintViolation {
+                expected: Evidence::Operation("Valid Statement (Assignment or Block)".to_string()),
+                found: Evidence::Token("Invalid Sequence".to_string()),
+                context: Context::Parsing(msg.clone()),
+                location: span_to_loc(stmt.span, source),
+                source_line: None,
+                current_context: Some(context_str),
+            };
+            trace.push(TraceEvent::Failure(violation.clone()));
+            violations.push(violation);
+            if atomic {
+                return Err(NasError { violations: violations.clone() });
+            }
+            continue;
+        }
+
+        let result = match &stmt.value {
             Statement::Assignment { path, op, value, comment } => {
                 let full_path = resolve_full_path(context, &path.value);
+                let full_path_str = path_to_string(&full_path);
                 let json_val = ast_value_to_json(&value.value);
-
-                // Capture old value for trace (approximate for conditional updates)
                 let old_val = fmt_val(get_path_val(state, &full_path));
 
-                // Security Guard
                 if is_security_violation(&full_path) {
-                    return Err(NasError::single(ConstraintViolation {
+                    Err(NasError::single(ConstraintViolation {
                         expected: Evidence::Missing,
-                        found: Evidence::Path(path_to_string(&full_path)),
+                        found: Evidence::Path(full_path_str.clone()),
                         context: Context::Security("Restricted Path".to_string()),
                         location: span_to_loc(stmt.span, source),
                         source_line: None,
-                        current_context: None,
-                    }));
-                }
-
-                // Check for Table Operation (Condition)
-                if let Some(cond_idx) = full_path.iter().position(|s| matches!(s, PathSegment::Condition(_))) {
-                    execute_table_op(state, &full_path, cond_idx, op, &json_val, stmt.span, source)?;
+                        current_context: Some(path_to_string(context)),
+                    }))
                 } else {
-                    // Standard Execution
-                    let res = if is_schema_def(&full_path) {
+                    let op_res = if let Some(cond_idx) = full_path.iter().position(|s| matches!(s, PathSegment::Condition(_))) {
+                        execute_table_op(state, &full_path, cond_idx, op, &json_val, stmt.span, source)
+                    } else if is_schema_def(&full_path) {
                         exec_assign(state, &full_path, json_val)
                     } else {
                         match op {
                             AssignOp::Assign => {
-                                validate_write(state, &full_path, &json_val, stmt.span, source)?;
-                                exec_assign(state, &full_path, json_val)
+                                validate_write(state, &full_path, &json_val, stmt.span, source)
+                                    .and_then(|_| exec_assign(state, &full_path, json_val))
                             },
                             AssignOp::AddAssign => {
                                 validate_const(state, &full_path, stmt.span, source)?;
-                                let target_val = get_path_val(state, &full_path);
-                                if let Some(JsonValue::Array(_)) = target_val {
-                                    let mut elem_path = full_path.clone();
-                                    elem_path.push(PathSegment::Index(0));
-                                    validate_write(state, &elem_path, &json_val, stmt.span, source)?;
-                                } else if is_table(target_val) {
-                                    // Table: Skip validate_write on root.
-                                } else {
-                                    validate_write(state, &full_path, &json_val, stmt.span, source)?;
-                                }
                                 exec_add_assign(state, &full_path, json_val, stmt.span, source)
                             },
                             AssignOp::SubAssign => {
-                                validate_const(state, &full_path, stmt.span, source)?;
-                                exec_sub_assign(state, &full_path, json_val, stmt.span, source)
+                                validate_const(state, &full_path, stmt.span, source)
+                                    .and_then(|_| exec_sub_assign(state, &full_path, json_val, stmt.span, source))
                             },
                         }
                     };
 
-                    if let Err(e) = res {
-                        return Err(e);
+                    match op_res {
+                        Ok(_) => {
+                            let new_val = fmt_val(get_path_val(state, &full_path));
+                            let line = source.get_offset_line(stmt.span.start).map(|(_, l, _)| l + 1).unwrap_or(0);
+                            let code = script_str.get(stmt.span.start..stmt.span.end).unwrap_or("?").trim().to_string();
+                            Ok(ExecStep { line, path: full_path_str, code, old_val, new_val, comment: comment.clone() })
+                        },
+                        Err(e) => Err(e),
                     }
                 }
-
-                // Capture new value for trace
-                let new_val = fmt_val(get_path_val(state, &full_path));
-
-                // Construct trace step
-                let line = source.get_offset_line(stmt.span.start).map(|(_, l, _)| l + 1).unwrap_or(0);
-                let code_snippet = script_str.get(stmt.span.start..stmt.span.end).unwrap_or("???").trim().to_string();
-
-                trace.push(ExecStep {
-                    line,
-                    code: code_snippet,
-                    old_val,
-                    new_val,
-                    comment: comment.clone(),
-                });
-            }
-            Statement::Block { path, statements, .. } => {
+            },
+            Statement::Block { path, statements: inner_stmts, .. } => {
                 let original_len = context.len();
                 context.extend(path.value.segments.iter().map(|s| s.value.clone()));
-                let res = execute_block(state, statements, context, source, script_str, trace);
+
+                let res = execute_block(state, inner_stmts, context, source, script_str, trace, violations, atomic);
                 context.truncate(original_len);
-                if let Err(e) = res { return Err(e); }
+                match res {
+                    Ok(_) => Ok(ExecStep { line: 0, path: "".to_string(), code: "".to_string(), old_val: "".to_string(), new_val: "".to_string(), comment: None }),
+                    Err(e) => Err(e),
+                }
+            },
+            Statement::Comment(_) => Ok(ExecStep { line: 0, path: "".to_string(), code: "".to_string(), old_val: "".to_string(), new_val: "".to_string(), comment: None }),
+            Statement::ParseError(_) => unreachable!(),
+        };
+
+        match result {
+            Ok(step) => {
+                if !step.code.is_empty() {
+                    trace.push(TraceEvent::Success(step));
+                }
+            },
+            Err(e) => {
+                for mut v in e.violations {
+                    if v.current_context.is_none() {
+                        v.current_context = Some(path_to_string(context));
+                    }
+                    trace.push(TraceEvent::Failure(v.clone()));
+                    violations.push(v);
+                }
+                if atomic {
+                    return Err(NasError { violations: violations.clone() });
+                }
             }
-            Statement::Comment(_) => {}
         }
     }
     Ok(())
@@ -258,7 +321,6 @@ fn is_table(val: Option<&JsonValue>) -> bool {
        == Some("table")
 }
 
-// v1.4 Table Operations
 fn execute_table_op(
     state: &mut State,
     full_path: &[PathSegment],
@@ -275,16 +337,12 @@ fn execute_table_op(
     };
     let tail_path = &full_path[cond_idx + 1..];
 
-    // Validate schema constraints (Type, Const) before operation
-    // For Assign
     if matches!(op, AssignOp::Assign) {
         validate_write(state, full_path, rhs_val, span, source)?;
     } else {
-        // For Add/Sub, verify Const (type is checked by operation logic)
         validate_const(state, full_path, span, source)?;
     }
 
-    // Get Table (mutably)
     let table_val = get_mut_path(state, table_path).ok_or_else(|| NasError::single(ConstraintViolation {
         expected: Evidence::Value(Value(JsonValue::Object(serde_json::Map::new()))),
         found: Evidence::Missing,
@@ -315,7 +373,6 @@ fn execute_table_op(
         expected: Evidence::Missing, found: Evidence::Missing, context: Context::Execution("Table Malformed".to_string()), location: span_to_loc(span, source), source_line: None, current_context: None,
     }))?;
 
-    // Collect indices to modify/delete to avoid borrow issues
     let mut indices_to_process = Vec::new();
     for (i, row_val) in rows.iter().enumerate() {
         if let JsonValue::Array(row) = row_val {
@@ -325,11 +382,8 @@ fn execute_table_op(
         }
     }
 
-    // Process
     if tail_path.is_empty() {
-        // Table row delete
         if matches!(op, AssignOp::Assign) && rhs_val.is_null() {
-            // Delete rows. We iterate in reverse to keep indices valid.
             for i in indices_to_process.into_iter().rev() {
                 rows.remove(i);
             }
@@ -341,27 +395,21 @@ fn execute_table_op(
             }));
         }
     } else {
-        // Column update
         let col_segment = &tail_path[0];
         let col_name = seg_str(col_segment);
 
         let col_idx = match fields.iter().position(|f| f == &col_name) {
             Some(i) => i,
             None => {
-                // Dynamic column addition?
-                if matches!(op, AssignOp::Assign) {
-                    return Err(NasError::single(ConstraintViolation {
-                        expected: Evidence::Path(col_name), found: Evidence::Missing,
-                        context: Context::Execution("Column not found".to_string()),
-                        location: span_to_loc(span, source), source_line: None, current_context: None,
-                    }));
-                } else {
-                    return Err(NasError::single(ConstraintViolation {
-                        expected: Evidence::Path(col_name), found: Evidence::Missing,
-                        context: Context::Execution("Column not found".to_string()),
-                        location: span_to_loc(span, source), source_line: None, current_context: None,
-                    }));
-                }
+                let valid_cols = fields.join(", ");
+                return Err(NasError::single(ConstraintViolation {
+                    expected: Evidence::Path(format!("Column one of: [{}]", valid_cols)),
+                    found: Evidence::Path(col_name),
+                    context: Context::Execution("Table Column Missing".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                }));
             }
         };
 
@@ -369,16 +417,11 @@ fn execute_table_op(
             if let Some(row) = rows.get_mut(i).and_then(|r| r.as_array_mut()) {
                 if col_idx < row.len() {
                     let cell = &mut row[col_idx];
-                    // Apply operation
                     match op {
-                        AssignOp::Assign => {
-                            // TODO: Validate?
-                            *cell = rhs_val.clone();
-                        },
+                        AssignOp::Assign => { *cell = rhs_val.clone(); },
                         AssignOp::AddAssign => {
                             let current_opt = cell.as_f64();
                             let rhs_opt = rhs_val.as_f64();
-
                             if let (Some(a), Some(b)) = (current_opt, rhs_opt) {
                                 let res = a + b;
                                 *cell = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
@@ -396,7 +439,6 @@ fn execute_table_op(
                         AssignOp::SubAssign => {
                             let current_opt = cell.as_f64();
                             let rhs_opt = rhs_val.as_f64();
-
                             if let (Some(a), Some(b)) = (current_opt, rhs_opt) {
                                 let res = a - b;
                                 *cell = serde_json::Number::from_f64(res).map(JsonValue::Number).unwrap_or(JsonValue::Null);
@@ -416,7 +458,6 @@ fn execute_table_op(
             }
         }
     }
-
     Ok(())
 }
 
@@ -431,7 +472,6 @@ fn eval_condition(cond: &ConditionExpr, row: &[JsonValue], fields: &[String]) ->
             if idx >= row.len() { return false; }
             let cell_val = &row[idx];
             let target_val = ast_value_to_json(&value.value);
-
             compare_values(cell_val, op, &target_val)
         },
         ConditionExpr::And(l, r) => eval_condition(l, row, fields) && eval_condition(r, row, fields),
@@ -463,14 +503,20 @@ fn compare_values(left: &JsonValue, op: &ComparisonOp, right: &JsonValue) -> boo
                 ComparisonOp::Le => l <= r,
             }
         },
-        // Bool/Null Eq/Ne
-        (l, r) => {
+        (JsonValue::Bool(l), JsonValue::Bool(r)) => {
             match op {
                 ComparisonOp::Eq => l == r,
                 ComparisonOp::Ne => l != r,
-                _ => false,
+                ComparisonOp::Gt => l > r,
+                ComparisonOp::Lt => l < r,
+                ComparisonOp::Ge => l >= r,
+                ComparisonOp::Le => l <= r,
             }
+        },
+        (JsonValue::Null, JsonValue::Null) => {
+            matches!(op, ComparisonOp::Eq)
         }
+        _ => false,
     }
 }
 
@@ -520,8 +566,6 @@ fn validate_const(state: &State, path: &[PathSegment], span: crate::ast::Span, s
                     if constraint.contains("const") {
                         let is_parent_check = i < path.len() - 1;
                         let val_exists = get_path_val(state, sub_path).is_some();
-
-                        // v1.4: If path contains condition, we assume we are modifying existing data (query update)
                         let is_conditional_update = sub_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
 
                         if is_parent_check || val_exists || is_conditional_update {
@@ -611,15 +655,12 @@ fn exec_add_assign(
     span: crate::ast::Span,
     source: &Source<&str>
 ) -> Result<(), NasError> {
-    // Phase 1: Check if Table and Validate
     let is_table_target = if let Some(val) = get_path_val(state, path) {
         is_table(Some(val))
     } else { false };
 
     if is_table_target {
-        // Handle Table logic
         if let JsonValue::Array(new_row) = &rhs {
-            // 1. Get fields (Clone to release borrow)
             let fields = {
                 let table_val = get_path_val(state, path).unwrap();
                 let fields_val = table_val.as_object().unwrap().get("fields")
@@ -630,7 +671,18 @@ fn exec_add_assign(
                 fields_val.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect::<Vec<String>>()
             };
 
-            // 2. Validate row elements
+            // STRICT ROW WIDTH CHECK
+            if new_row.len() != fields.len() {
+                return Err(NasError::single(ConstraintViolation {
+                    expected: Evidence::Constraint(format!("Row width {}", fields.len())),
+                    found: Evidence::Value(Value(JsonValue::String(format!("Row width {}", new_row.len())))),
+                    context: Context::Execution("Table Row Width Mismatch".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                }));
+            }
+
             for (i, cell_val) in new_row.iter().enumerate() {
                 if i < fields.len() {
                     let field_name = &fields[i];
@@ -640,8 +692,7 @@ fn exec_add_assign(
                 }
             }
 
-            // 3. Mutate
-            let table_val_mut = get_mut_path(state, path).unwrap(); // Should exist
+            let table_val_mut = get_mut_path(state, path).unwrap();
             let rows = table_val_mut.as_object_mut().unwrap().get_mut("rows")
                 .and_then(|r| r.as_array_mut())
                 .unwrap();
@@ -660,7 +711,6 @@ fn exec_add_assign(
         }
     }
 
-    // Phase 2: Standard Logic (Number/Array)
     let target = get_mut_path(state, path).ok_or_else(|| NasError::single(ConstraintViolation {
         expected: Evidence::Value(Value(JsonValue::Null)),
         found: Evidence::Missing,
@@ -765,7 +815,6 @@ fn seg_str(seg: &PathSegment) -> String {
 fn get_path_val<'a>(state: &'a State, path: &[PathSegment]) -> Option<&'a JsonValue> {
     let mut current = &state.0.0;
     for segment in path {
-        // v1.4: cannot traverse through Condition
         if let PathSegment::Condition(_) = segment {
             return None;
         }
@@ -795,7 +844,7 @@ fn set_create_path(root: &mut JsonValue, path: &[PathSegment], value: JsonValue)
     if path.is_empty() { *root = value; return; }
     let mut current = root;
     for (idx, segment) in path.iter().enumerate().take(path.len() - 1) {
-        if let PathSegment::Condition(_) = segment { return; } // Cannot traverse
+        if let PathSegment::Condition(_) = segment { return; }
 
         let next_segment = &path[idx + 1];
         let next_is_index = matches!(next_segment, PathSegment::Index(_));
@@ -860,7 +909,6 @@ fn delete_at_path(root: &mut JsonValue, path: &[PathSegment]) {
 fn get_schema_node<'a>(state: &State, path: &[PathSegment]) -> Option<JsonValue> {
     let mut cursor = state.0.0.get("__nas__")?.get("schema")?;
     for segment in path {
-        // v1.4: Skip conditions in schema lookup
         if let PathSegment::Condition(_) = segment { continue; }
 
         let next = match segment {
@@ -910,3 +958,4 @@ fn span_to_loc(span: crate::ast::Span, source: &Source<&str>) -> Location {
     let (line, col) = source.get_offset_line(span.start).map(|(_, l, c)| (l + 1, c + 1)).unwrap_or((0, 0));
     Location { line, column: col, offset: span.start }
 }
+        
