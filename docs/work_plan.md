@@ -1,5 +1,11 @@
 # NAS Engine Work Plan
 
+## Specs & Patches (source of truth)
+- `docs/spec_v1.4.md`: base language spec (NAS core + schema).
+- `docs/NAS_with_NoSQL.md`: Table / conditional path semantics + examples (may contain v1.5 deltas).
+- `docs/TOON.md`: TOON format reference (used by `report.format = "toon"`).
+- `docs/patch_v1.5.md`: v1.5 draft patch notes (records deltas + open questions).
+
 ## Core Assumptions (LLM Runtime)
 - The NAS “current” state is always the latest state and is placed at the end of the LLM’s message sequence by the host framework.
 - The host framework guarantees there is exactly **one** current NAS state instance in-context (no stale snapshots, no merge/rebase of multiple state versions inside NAS).
@@ -53,4 +59,9 @@
 ## Next Up (Schema Completeness)
 - Add `required` missing warnings at block/script end (spec v1.4); decide scope: per context-block vs once at script end.
 - Implement recursive schema validation for object/array/table sub-structures (spec v1.4), aligned with LLM incremental writing workflow.
+
+## TODO (Docs & Validation)
+- Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
+- Check TOON output end-to-end (not just tests): `__nas__.settings.report.format = "toon"` and `compact` option; confirm CLI + wasm bridge behavior.
+- Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
     
