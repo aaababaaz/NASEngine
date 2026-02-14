@@ -1,19 +1,22 @@
 //! NAS 解析器。
 
-use crate::ast::{AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Statement, Value, Spanned as AstSpanned};
-use crate::token::{Token, Span};
+use crate::ast::{
+    AssignOp, ComparisonOp, ConditionExpr, Path, PathSegment, Spanned as AstSpanned, Statement,
+    Value,
+};
+use crate::error::{ConstraintViolation, Context, Evidence, Location, NasError};
 use crate::lexer::lex;
+use crate::token::{Span, Token};
+use ariadne::Source;
+use chumsky::error::Rich;
+use chumsky::input::{Input, MapExtra, Stream, ValueInput};
 use chumsky::prelude::*;
-use chumsky::input::{Stream, ValueInput, MapExtra, Input};
-use chumsky::primitive::{any, just, choice};
+use chumsky::primitive::{any, choice, just};
 use chumsky::recursive::recursive;
 use chumsky::select;
-use chumsky::Parser;
 use chumsky::span::SimpleSpan;
-use chumsky::error::Rich;
+use chumsky::Parser;
 use std::borrow::Cow;
-use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
-use ariadne::Source;
 
 pub struct NasParser;
 
@@ -22,12 +25,17 @@ impl NasParser {
         Self
     }
 
-    pub fn parse<'a>(&self, input: &'a str) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
+    pub fn parse<'a>(
+        &self,
+        input: &'a str,
+    ) -> std::result::Result<Vec<AstSpanned<Statement<'a>>>, NasError> {
         parse(input)
     }
 }
 
-pub fn parse_recovery<'a>(input: &'a str) -> (Option<Vec<AstSpanned<Statement<'a>>>>, Option<NasError>) {
+pub fn parse_recovery<'a>(
+    input: &'a str,
+) -> (Option<Vec<AstSpanned<Statement<'a>>>>, Option<NasError>) {
     let tokens = match lex(input) {
         Ok(t) => t,
         Err(e) => return (None, Some(e)),
@@ -42,21 +50,38 @@ pub fn parse_recovery<'a>(input: &'a str) -> (Option<Vec<AstSpanned<Statement<'a
         None
     } else {
         let source = Source::from(input);
-        let violations = errs.into_iter().map(|e: Rich<'a, Token<'a>, Span>| {
-            let span = e.span();
-            let (line_idx, col_idx) = source.get_offset_line(span.start).map(|(_, l, c)| (l, c)).unwrap_or((0, 0));
-            let expected_desc = e.expected().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(", ");
-            let found_desc = e.found().map(|t: &Token<'a>| t.to_string()).unwrap_or_else(|| "EndOfInput".to_string());
+        let violations = errs
+            .into_iter()
+            .map(|e: Rich<'a, Token<'a>, Span>| {
+                let span = e.span();
+                let (line_idx, col_idx) = source
+                    .get_offset_line(span.start)
+                    .map(|(_, l, c)| (l, c))
+                    .unwrap_or((0, 0));
+                let expected_desc = e
+                    .expected()
+                    .map(|p| format!("{:?}", p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let found_desc = e
+                    .found()
+                    .map(|t: &Token<'a>| t.to_string())
+                    .unwrap_or_else(|| "EndOfInput".to_string());
 
-            ConstraintViolation {
-                expected: Evidence::Token(expected_desc),
-                found: Evidence::Token(found_desc),
-                context: Context::Parsing("Statement".to_string()),
-                location: Location { line: line_idx + 1, column: col_idx + 1, offset: span.start },
-                source_line: None,
-                current_context: None,
-            }
-        }).collect();
+                ConstraintViolation {
+                    expected: Evidence::Token(expected_desc),
+                    found: Evidence::Token(found_desc),
+                    context: Context::Parsing("Statement".to_string()),
+                    location: Location {
+                        line: line_idx + 1,
+                        column: col_idx + 1,
+                        offset: span.start,
+                    },
+                    source_line: None,
+                    current_context: None,
+                }
+            })
+            .collect();
         Some(NasError { violations })
     };
 
@@ -98,10 +123,12 @@ where
         .map_with(|val, e| AstSpanned::new(val, e.span()));
 
     let garbage_block_parser = recursive(|g| {
-        let safe_token = any().filter(|t| !matches!(t, Token::Indent(_) | Token::Dedent(_))).ignored();
-        select!{ Token::Indent(_) => () }
+        let safe_token = any()
+            .filter(|t| !matches!(t, Token::Indent(_) | Token::Dedent(_)))
+            .ignored();
+        select! { Token::Indent(_) => () }
             .then(choice((safe_token, g)).repeated())
-            .then(select!{ Token::Dedent(_) => () })
+            .then(select! { Token::Dedent(_) => () })
             .ignored()
     });
 
@@ -127,15 +154,16 @@ where
             .then_ignore(select! { Token::Indent(_) => () })
             .then(
                 stmt.clone()
-                .recover_with(skip_then_retry_until(
-                    any().ignored(),
-                    choice((
-                        just(Token::Newline).ignored(),
-                        select!{ Token::Dedent(_) => () }.rewind().ignored(), // Crucial: Peek dedent, don't consume it on skip!
-                        just(Token::Eof).ignored(),
+                    .recover_with(skip_then_retry_until(
+                        any().ignored(),
+                        choice((
+                            just(Token::Newline).ignored(),
+                            select! { Token::Dedent(_) => () }.rewind().ignored(), // Crucial: Peek dedent, don't consume it on skip!
+                            just(Token::Eof).ignored(),
+                        )),
                     ))
-                ))
-                .repeated().collect()
+                    .repeated()
+                    .collect(),
             )
             .then_ignore(select! { Token::Dedent(_) => () })
             .map(|(path, statements)| Statement::Block {
@@ -144,16 +172,19 @@ where
                 comment: None,
             });
 
-        let comment_stmt = select! { Token::Comment(c) => c.to_string() }
-            .map(Statement::Comment);
+        let comment_stmt = select! { Token::Comment(c) => c.to_string() }.map(Statement::Comment);
 
         // Fix type inference issue with explicit closure annotation or better construction
         let empty_line = just::<Token<'a>, I, ParseErr<'a>>(Token::Newline)
             .ignored()
             .map(|_| Statement::Comment("".to_string()))
-            .map_with(|val, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(val, e.span()));
+            .map_with(|val, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| {
+                AstSpanned::new(val, e.span())
+            });
 
-        let stmt_terminator = just(Token::Newline).repeated().at_least(1)
+        let stmt_terminator = just(Token::Newline)
+            .repeated()
+            .at_least(1)
             .or(just(Token::Eof).rewind().ignored());
 
         let assignment_full = assignment
@@ -162,7 +193,10 @@ where
             .then_ignore(stmt_terminator.clone())
             .map(|(mut stmt, comment)| {
                 if let Some(c) = comment {
-                    if let Statement::Assignment { ref mut comment, .. } = &mut stmt.value {
+                    if let Statement::Assignment {
+                        ref mut comment, ..
+                    } = &mut stmt.value
+                    {
                         *comment = Some(c);
                     }
                 }
@@ -179,21 +213,38 @@ where
 
         let garbage_line = any()
             .filter(|t| !matches!(t, Token::Dedent(_) | Token::Indent(_) | Token::Newline))
-            .repeated().at_least(1).collect::<Vec<_>>()
+            .repeated()
+            .at_least(1)
+            .collect::<Vec<_>>()
             .then_ignore(just(Token::Newline).or(just(Token::Eof)))
-            .map_with(|tokens: Vec<Token<'a>>, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| {
-                let text: String = tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
-                let is_key_colon = tokens.last().map(|t| matches!(t, Token::Colon)).unwrap_or(false);
-                let msg = if is_key_colon {
-                    format!("POSSIBLE_EMPTY_BLOCK: {}", text)
-                } else {
-                    format!("Unrecognized syntax: `{}`.", text)
-                };
-                AstSpanned::new(Statement::ParseError(msg), e.span())
-            });
+            .map_with(
+                |tokens: Vec<Token<'a>>, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| {
+                    let text: String = tokens
+                        .iter()
+                        .map(|t| t.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let is_key_colon = tokens
+                        .last()
+                        .map(|t| matches!(t, Token::Colon))
+                        .unwrap_or(false);
+                    let msg = if is_key_colon {
+                        format!("POSSIBLE_EMPTY_BLOCK: {}", text)
+                    } else {
+                        format!("Unrecognized syntax: `{}`.", text)
+                    };
+                    AstSpanned::new(Statement::ParseError(msg), e.span())
+                },
+            );
 
-        let garbage_block_stmt = garbage_block_parser.clone()
-            .map_with(|_, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(Statement::ParseError("Unexpected indentation block.".to_string()), e.span()));
+        let garbage_block_stmt = garbage_block_parser.clone().map_with(
+            |_, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| {
+                AstSpanned::new(
+                    Statement::ParseError("Unexpected indentation block.".to_string()),
+                    e.span(),
+                )
+            },
+        );
 
         choice((
             assignment_full,
@@ -206,22 +257,23 @@ where
     });
 
     // Root parser needs to handle top-level structure markers if they appear, though block parser handles them internally.
-    choice((
-        indent_token,
-        dedent_token,
-        stmt_inner,
-    ))
-    .recover_with(skip_then_retry_until(
-        any().ignored(),
-        just(Token::Newline).ignored()
-    ))
-    .repeated()
-    .collect::<Vec<_>>()
-    .map(|stmts| stmts.into_iter().filter(|s| match &s.value {
-        Statement::Comment(c) if c.is_empty() => false,
-        _ => true,
-    }).collect())
-    .then_ignore(just(Token::Eof))
+    choice((indent_token, dedent_token, stmt_inner))
+        .recover_with(skip_then_retry_until(
+            any().ignored(),
+            just(Token::Newline).ignored(),
+        ))
+        .repeated()
+        .collect::<Vec<_>>()
+        .map(|stmts| {
+            stmts
+                .into_iter()
+                .filter(|s| match &s.value {
+                    Statement::Comment(c) if c.is_empty() => false,
+                    _ => true,
+                })
+                .collect()
+        })
+        .then_ignore(just(Token::Eof))
 }
 
 // Helpers for testing
@@ -231,7 +283,9 @@ pub fn test_parse_path<'a>(input: &'a str) -> Result<AstSpanned<Path<'a>>, Strin
     let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
     path_parser_internal()
         .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+        .parse(stream)
+        .into_result()
+        .map_err(|e| format!("{:?}", e))
 }
 
 pub fn test_parse_value<'a>(input: &'a str) -> Result<AstSpanned<Value<'a>>, String> {
@@ -240,7 +294,9 @@ pub fn test_parse_value<'a>(input: &'a str) -> Result<AstSpanned<Value<'a>>, Str
     let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
     value_parser()
         .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+        .parse(stream)
+        .into_result()
+        .map_err(|e| format!("{:?}", e))
 }
 
 pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'a>>, String> {
@@ -249,7 +305,9 @@ pub fn test_parse_segment<'a>(input: &'a str) -> Result<AstSpanned<PathSegment<'
     let stream = make_token_stream(tokens, SimpleSpan::new(len, len));
     path_segment_parser()
         .then_ignore(any().repeated())
-        .parse(stream).into_result().map_err(|e| format!("{:?}", e))
+        .parse(stream)
+        .into_result()
+        .map_err(|e| format!("{:?}", e))
 }
 
 // ... internal parser functions from previous turn (path_segment_parser, condition_expr_parser, path_parser_internal, value_parser) ...
@@ -271,17 +329,21 @@ where
         ));
         let value = value_parser();
 
-        let comparison = field.then(op).then(value)
+        let comparison = field
+            .then(op)
+            .then(value)
             .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value });
 
         let atom = comparison;
 
-        let logic_and = atom.clone()
+        let logic_and = atom
+            .clone()
             .foldl(just(Token::And).ignore_then(atom).repeated(), |l, r| {
                 ConditionExpr::And(Box::new(l), Box::new(r))
             });
 
-        let logic_or = logic_and.clone()
+        let logic_or = logic_and
+            .clone()
             .foldl(just(Token::Or).ignore_then(logic_and).repeated(), |l, r| {
                 ConditionExpr::Or(Box::new(l), Box::new(r))
             });
@@ -290,51 +352,63 @@ where
     })
 }
 
-fn path_segment_parser<'a, I>() -> impl Parser<'a, I, AstSpanned<PathSegment<'a>>, ParseErr<'a>> + Clone
+fn path_segment_parser<'a, I>(
+) -> impl Parser<'a, I, AstSpanned<PathSegment<'a>>, ParseErr<'a>> + Clone
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
 {
-    let index = select! { Token::Num(s) => s }.try_map(|s, span| {
-        s.parse::<usize>().map_err(|_| Rich::custom(span, "Invalid index"))
-    }).map(PathSegment::Index).boxed();
+    let index = select! { Token::Num(s) => s }
+        .try_map(|s, span| {
+            s.parse::<usize>()
+                .map_err(|_| Rich::custom(span, "Invalid index"))
+        })
+        .map(PathSegment::Index)
+        .boxed();
 
-    let str_seg = select! { Token::Str(s) => s }.map(PathSegment::Quoted).boxed();
+    let str_seg = select! { Token::Str(s) => s }
+        .map(PathSegment::Quoted)
+        .boxed();
 
     let token_any_valid = select! {
         Token::Ident(s) => s,
         Token::Num(s) => Cow::Owned(s),
         Token::Plus => Cow::Borrowed("+"),
         Token::Minus => Cow::Borrowed("-")
-    }.map_with(|s, e| (s, e.span()));
+    }
+    .map_with(|s, e| (s, e.span()));
 
     let token_non_num = select! {
         Token::Ident(s) => s,
         Token::Plus => Cow::Borrowed("+"),
         Token::Minus => Cow::Borrowed("-")
-    }.map_with(|s, e| (s, e.span()));
+    }
+    .map_with(|s, e| (s, e.span()));
 
     let token_num = select! { Token::Num(s) => Cow::Owned(s) }.map_with(|s, e| (s, e.span()));
 
-    let complex_1 = token_non_num.then(token_any_valid.repeated().collect::<Vec<_>>())
+    let complex_1 = token_non_num
+        .then(token_any_valid.repeated().collect::<Vec<_>>())
         .map(|(head, tail)| {
             let mut vec: Vec<(Cow<str>, Span)> = vec![head];
             vec.extend(tail);
             vec
         });
 
-    let complex_2 = token_num.then(token_any_valid.repeated().at_least(1).collect::<Vec<_>>())
+    let complex_2 = token_num
+        .then(token_any_valid.repeated().at_least(1).collect::<Vec<_>>())
         .map(|(head, tail)| {
             let mut vec: Vec<(Cow<str>, Span)> = vec![head];
             vec.extend(tail);
             vec
         });
 
-    let ident_complex = complex_1.or(complex_2)
+    let ident_complex = complex_1
+        .or(complex_2)
         .map(|parts| {
             let mut s = String::new();
             for (i, (part, span)) in parts.iter().enumerate() {
                 if i > 0 {
-                    let prev_end = parts[i-1].1.end;
+                    let prev_end = parts[i - 1].1.end;
                     if span.start > prev_end {
                         let gap = span.start - prev_end;
                         for _ in 0..gap {
@@ -348,12 +422,8 @@ where
         })
         .boxed();
 
-    choice((
-        index,
-        ident_complex,
-        str_seg,
-    ))
-    .map_with(|val, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(val, e.span()))
+    choice((index, ident_complex, str_seg))
+        .map_with(|val, e: &mut MapExtra<'a, '_, I, ParseErr<'a>>| AstSpanned::new(val, e.span()))
 }
 
 fn path_parser_internal<'a, I>() -> impl Parser<'a, I, AstSpanned<Path<'a>>, ParseErr<'a>> + Clone
@@ -364,7 +434,10 @@ where
 
     let dot = just(Token::Dot);
     let bracket_index = just(Token::LBracket)
-        .ignore_then(select! { Token::Num(s) => s }.try_map(|s, span| s.parse::<usize>().map_err(|_| Rich::custom(span, "Index must be integer"))))
+        .ignore_then(select! { Token::Num(s) => s }.try_map(|s, span| {
+            s.parse::<usize>()
+                .map_err(|_| Rich::custom(span, "Index must be integer"))
+        }))
         .then_ignore(just(Token::RBracket))
         .map(PathSegment::Index)
         .map_with(|val, e| AstSpanned::new(val, e.span()));
@@ -385,12 +458,14 @@ where
         bracket_index,
         bracket_key,
         bracket_condition,
-        dot.clone().ignore_then(segment.clone())
+        dot.clone().ignore_then(segment.clone()),
     ));
 
     let absolute = dot.or_not().map(|d: Option<Token>| d.is_some());
 
-    absolute.then(segment).then(component.repeated().collect::<Vec<_>>())
+    absolute
+        .then(segment)
+        .then(component.repeated().collect::<Vec<_>>())
         .map(|((abs, head), tail)| {
             let mut segments = vec![head];
             segments.extend(tail);
@@ -410,18 +485,24 @@ where
         let val_null = just(Token::Null).to(Value::Null);
         let val_bool = select! { Token::Bool(b) => Value::Bool(b) };
         let val_num = select! { Token::Num(s) => s }.try_map(|s, span| {
-            s.parse::<f64>().map(Value::Number).map_err(|_| Rich::custom(span, "Invalid number"))
+            s.parse::<f64>()
+                .map(Value::Number)
+                .map_err(|_| Rich::custom(span, "Invalid number"))
         });
 
-        let val_neg_num = just(Token::Minus).ignore_then(select! { Token::Num(s) => s })
+        let val_neg_num = just(Token::Minus)
+            .ignore_then(select! { Token::Num(s) => s })
             .try_map(|s, span| {
-                s.parse::<f64>().map(|n| Value::Number(-n)).map_err(|_| Rich::custom(span, "Invalid number"))
+                s.parse::<f64>()
+                    .map(|n| Value::Number(-n))
+                    .map_err(|_| Rich::custom(span, "Invalid number"))
             });
 
         let val_str = select! { Token::Str(s) => Value::String(s) };
         let val_ident = select! { Token::Ident(s) => Value::String(s) };
 
-        let array = value.clone()
+        let array = value
+            .clone()
             .separated_by(just(Token::Comma))
             .allow_trailing()
             .collect()
@@ -439,12 +520,14 @@ where
             .delimited_by(just(Token::LBrace), just(Token::RBrace))
             .map(Value::Object);
 
-        let table_fields = select! { Token::Ident(s) => s }.or(select! { Token::Str(s) => s })
+        let table_fields = select! { Token::Ident(s) => s }
+            .or(select! { Token::Str(s) => s })
             .separated_by(just(Token::Comma))
             .collect::<Vec<_>>()
             .delimited_by(just(Token::LBrace), just(Token::RBrace));
 
-        let table_row = value.clone()
+        let table_row = value
+            .clone()
             .separated_by(just(Token::Comma))
             .at_least(1)
             .collect::<Vec<_>>();
@@ -475,4 +558,3 @@ where
         .map_with(|val, e| AstSpanned::new(val, e.span()))
     })
 }
-        

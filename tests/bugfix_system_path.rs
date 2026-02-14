@@ -1,6 +1,6 @@
+use nas_engine::ast::{PathSegment, Statement};
 use nas_engine::lexer::{lex, Token};
 use nas_engine::parser::parse;
-use nas_engine::ast::{Statement, PathSegment};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -34,7 +34,7 @@ fn test_parsing_schema_block_start() {
                 PathSegment::Ident(s) => assert_eq!(s, "__attr"),
                 _ => panic!("Last segment should be Ident"),
             }
-        },
+        }
         _ => panic!("Expected Block statement"),
     }
 }
@@ -46,4 +46,3 @@ fn test_parsing_underscore_var() {
     let stmts = parse(script).expect("Failed to parse underscore variables");
     assert_eq!(stmts.len(), 2);
 }
-        

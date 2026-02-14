@@ -1,6 +1,6 @@
 use nas_engine::ast::{PathSegment, Statement, Value};
 use nas_engine::lexer::{lex, Token};
-use nas_engine::parser::{parse};
+use nas_engine::parser::parse;
 use pretty_assertions::assert_eq;
 use std::borrow::Cow;
 
@@ -44,7 +44,11 @@ character.player:
         Token::Eof,
     ];
 
-    let tokens = lex(script).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(script)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
 
     assert_eq!(tokens, expected_tokens);
 
@@ -53,16 +57,29 @@ character.player:
     // Verify structure
     assert_eq!(statements.len(), 1);
     match &statements[0].value {
-        Statement::Block { path, statements: body, .. } => {
+        Statement::Block {
+            path,
+            statements: body,
+            ..
+        } => {
             assert_eq!(path.value.segments.len(), 2);
-            assert_eq!(path.value.segments[0].value, PathSegment::Ident(Cow::Borrowed("character")));
-            assert_eq!(path.value.segments[1].value, PathSegment::Ident(Cow::Borrowed("player")));
+            assert_eq!(
+                path.value.segments[0].value,
+                PathSegment::Ident(Cow::Borrowed("character"))
+            );
+            assert_eq!(
+                path.value.segments[1].value,
+                PathSegment::Ident(Cow::Borrowed("player"))
+            );
 
             assert_eq!(body.len(), 2);
             // 1. name = "乌鸦"
             match &body[0].value {
                 Statement::Assignment { path, value, .. } => {
-                    assert_eq!(path.value.segments[0].value, PathSegment::Ident(Cow::Borrowed("name")));
+                    assert_eq!(
+                        path.value.segments[0].value,
+                        PathSegment::Ident(Cow::Borrowed("name"))
+                    );
                     match &value.value {
                         Value::String(s) => assert_eq!(s, "乌鸦"),
                         _ => panic!("Expected string value"),
@@ -73,8 +90,15 @@ character.player:
 
             // 2. inventory block
             match &body[1].value {
-                Statement::Block { path, statements: inner_body, .. } => {
-                    assert_eq!(path.value.segments[0].value, PathSegment::Ident(Cow::Borrowed("inventory")));
+                Statement::Block {
+                    path,
+                    statements: inner_body,
+                    ..
+                } => {
+                    assert_eq!(
+                        path.value.segments[0].value,
+                        PathSegment::Ident(Cow::Borrowed("inventory"))
+                    );
                     assert_eq!(inner_body.len(), 2);
                 }
                 _ => panic!("Expected nested block"),

@@ -17,10 +17,17 @@ users[id=1].age = "old"  // Should fail type check
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_some(), "Execution should fail due to type mismatch");
+    assert!(
+        output.error.is_some(),
+        "Execution should fail due to type mismatch"
+    );
     let err = output.error.unwrap();
     // The error message contains "Type Check" in the context, e.g., "Validation(Type Check)"
-    assert!(err.to_string().contains("Type Check"), "Error should be about type check. Got: {}", err);
+    assert!(
+        err.to_string().contains("Type Check"),
+        "Error should be about type check. Got: {}",
+        err
+    );
 }
 
 #[test]
@@ -39,9 +46,16 @@ users[name="Alice"].id = 2  // Should fail const check
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_some(), "Execution should fail due to const violation");
+    assert!(
+        output.error.is_some(),
+        "Execution should fail due to const violation"
+    );
     let err = output.error.unwrap();
-    assert!(err.to_string().contains("Const Check"), "Error should be about const check. Got: {}", err);
+    assert!(
+        err.to_string().contains("Const Check"),
+        "Error should be about const check. Got: {}",
+        err
+    );
 }
 
 #[test]
@@ -60,9 +74,16 @@ users += ["Bob", "fifteen"]  // Should fail type check for age
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_some(), "Execution should fail due to row type mismatch");
+    assert!(
+        output.error.is_some(),
+        "Execution should fail due to row type mismatch"
+    );
     let err = output.error.unwrap();
-    assert!(err.to_string().contains("Type Check"), "Error should be about type check. Got: {}", err);
+    assert!(
+        err.to_string().contains("Type Check"),
+        "Error should be about type check. Got: {}",
+        err
+    );
 }
 
 #[test]
@@ -81,10 +102,20 @@ users += ["Bob", 15]
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_none(), "Execution failed: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Execution failed: {:?}",
+        output.error
+    );
     let state = output.final_state.unwrap();
     let json_val = state.to_json();
-    let rows = json_val.get("users").unwrap().get("rows").unwrap().as_array().unwrap();
+    let rows = json_val
+        .get("users")
+        .unwrap()
+        .get("rows")
+        .unwrap()
+        .as_array()
+        .unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1][1], json!(15.0));
 }

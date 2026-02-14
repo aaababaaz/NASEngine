@@ -1,6 +1,6 @@
+use nas_engine::ast::{Statement, Value};
 use nas_engine::lexer::{lex, Token};
 use nas_engine::parser::parse;
-use nas_engine::ast::{Statement, Value};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -9,7 +9,11 @@ fn test_lexer_at_table_is_not_ident() {
     let script = "@TABLE";
     let tokens = lex(script).unwrap();
     // tokens[0] is (Token, Span), check the Token part
-    assert_eq!(tokens[0].0, Token::AtTable, "Lexer failed to prioritize @TABLE keyword");
+    assert_eq!(
+        tokens[0].0,
+        Token::AtTable,
+        "Lexer failed to prioritize @TABLE keyword"
+    );
 }
 
 #[test]
@@ -21,14 +25,12 @@ fn test_parser_table_value_priority() {
 
     assert_eq!(stmts.len(), 1);
     match &stmts[0].value {
-        Statement::Assignment { value, .. } => {
-            match &value.value {
-                Value::Table { fields, rows } => {
-                    assert_eq!(fields.len(), 1);
-                    assert_eq!(rows.len(), 1);
-                },
-                _ => panic!("Expected Value::Table, got {:?}", value.value),
+        Statement::Assignment { value, .. } => match &value.value {
+            Value::Table { fields, rows } => {
+                assert_eq!(fields.len(), 1);
+                assert_eq!(rows.len(), 1);
             }
+            _ => panic!("Expected Value::Table, got {:?}", value.value),
         },
         _ => panic!("Expected Statement::Assignment"),
     }
@@ -41,4 +43,3 @@ fn test_complex_table_scenario() {
     let stmts = parse(script).expect("Failed to parse complex table assignment");
     assert_eq!(stmts.len(), 1);
 }
-        

@@ -1,4 +1,4 @@
-use nas_engine::{execute, ExecutionInput, State, create_report};
+use nas_engine::{create_report, execute, ExecutionInput, State};
 use regex::Regex;
 
 fn strip_ansi(s: &str) -> String {
@@ -16,7 +16,10 @@ __nas__.schema.user.name.__attr.description = "Player Name"
 user.name = "Alice"
 user.name = 123
 "#;
-    let out = execute(ExecutionInput { script: script.to_string(), initial_state: State::new() });
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: State::new(),
+    });
 
     assert!(out.error.is_some());
 
@@ -36,14 +39,23 @@ user.name = 123
     // Verify JSONC with Schema Injection
     assert!(msg.contains("=== Current State ==="));
     // Should show "Player Name" in comments associated with user.name "Alice"
-    assert!(msg.contains("// Player Name"), "Missing description comment");
-    assert!(msg.contains(r#""name": "Alice""#), "Missing valid state value");
+    assert!(
+        msg.contains("// Player Name"),
+        "Missing description comment"
+    );
+    assert!(
+        msg.contains(r#""name": "Alice""#),
+        "Missing valid state value"
+    );
 }
 
 #[test]
 fn test_compiler_report_success_with_comments() {
     let script = "__nas__.schema.config.__attr.description = \"Config Node\"\nconfig.val = 1";
-    let out = execute(ExecutionInput { script: script.to_string(), initial_state: State::new() });
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: State::new(),
+    });
 
     let report = create_report(&out, script);
     let msg = strip_ansi(&report);

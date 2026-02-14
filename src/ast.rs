@@ -28,12 +28,12 @@ pub enum AssignOp {
 /// 比较操作符 (v1.4 新增)
 #[derive(Debug, Clone, PartialEq)]
 pub enum ComparisonOp {
-    Eq,    // =
-    Ne,    // !=
-    Gt,    // >
-    Lt,    // <
-    Ge,    // >=
-    Le,    // <=
+    Eq, // =
+    Ne, // !=
+    Gt, // >
+    Lt, // <
+    Ge, // >=
+    Le, // <=
 }
 
 /// 条件表达式 (v1.4 新增)
@@ -76,7 +76,7 @@ pub enum Value<'a> {
     Object(Vec<(Cow<'a, str>, Spanned<Value<'a>>)>),
     Table {
         fields: Vec<Cow<'a, str>>,
-        rows: Vec<Vec<Spanned<Value<'a>>>>
+        rows: Vec<Vec<Spanned<Value<'a>>>>,
     },
 }
 
@@ -101,4 +101,3 @@ pub enum Statement<'a> {
     /// 解析错误 (Panic Recovery)
     ParseError(String),
 }
-    

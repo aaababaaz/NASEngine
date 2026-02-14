@@ -1,7 +1,7 @@
 //! 主程序入口，用于演示 `nas_engine` 的功能。
 //! v1.4: 使用无状态 API (`execute`) 和统一报告生成器 (`create_report`)。
 
-use nas_engine::{execute, ExecutionInput, State, create_report};
+use nas_engine::{create_report, execute, ExecutionInput, State};
 
 fn main() {
     // 1. 创建一个 NAS 脚本字符串

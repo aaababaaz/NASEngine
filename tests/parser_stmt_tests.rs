@@ -1,4 +1,4 @@
-use nas_engine::ast::{Statement, AssignOp};
+use nas_engine::ast::{AssignOp, Statement};
 use nas_engine::parser::NasParser;
 use pretty_assertions::assert_eq;
 
@@ -37,10 +37,12 @@ fn test_parse_block() {
     let result = parser.parse("player:\n  xp=100").unwrap();
     assert_eq!(result.len(), 1);
     match &result[0].value {
-        Statement::Block { path, statements, .. } => {
+        Statement::Block {
+            path, statements, ..
+        } => {
             assert_eq!(path.value.segments.len(), 1);
             assert_eq!(statements.len(), 1);
-        },
+        }
         _ => panic!("Expected block"),
     }
 }
@@ -60,4 +62,3 @@ x = 1
     // # Check -> Comment
     assert_eq!(result.len(), 3);
 }
-        

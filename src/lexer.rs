@@ -1,14 +1,14 @@
 //! NAS 词法分析器 (Lexer)。
 //! 处理文本输入，生成 Token 流，并处理缩进逻辑。
 
+use crate::error::{ConstraintViolation, Context, Evidence, Location, NasError};
+use ariadne::Source;
 use chumsky::prelude::*;
 use chumsky::text::Char;
 use std::borrow::Cow;
-use crate::error::{NasError, ConstraintViolation, Evidence, Context, Location};
-use ariadne::Source;
 
 // Re-export Token for convenience
-pub use crate::token::{Token, Span};
+pub use crate::token::{Span, Token};
 
 // 原始 Token，包含空白和换行，用于后续缩进处理
 #[derive(Clone, Debug)]
@@ -29,14 +29,14 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
 
     let escape = just('\\').ignore_then(
         just('\\')
-        .or(just('/'))
-        .or(just('"'))
-        .or(just('\''))
-        .or(just('b').to('\x08'))
-        .or(just('f').to('\x0C'))
-        .or(just('n').to('\n'))
-        .or(just('r').to('\r'))
-        .or(just('t').to('\t'))
+            .or(just('/'))
+            .or(just('"'))
+            .or(just('\''))
+            .or(just('b').to('\x08'))
+            .or(just('f').to('\x0C'))
+            .or(just('n').to('\n'))
+            .or(just('r').to('\r'))
+            .or(just('t').to('\t')),
     );
 
     let string_inner = |quote: char| {
@@ -51,7 +51,8 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
     let string = choice((
         string_inner('"').delimited_by(just('"'), just('"')),
         string_inner('\'').delimited_by(just('\''), just('\'')),
-    )).map(|s| RawToken::Token(Token::Str(s)));
+    ))
+    .map(|s| RawToken::Token(Token::Str(s)));
 
     let op = choice((
         just("+=").to(RawToken::Token(Token::AddAssign)),
@@ -90,10 +91,31 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
 
     // FIX: Ident chars must strictly exclude '@' to prevent consuming '@TABLE' as an Ident
     let ident_char = any().filter(|c: &char| {
-        !c.is_whitespace() && !matches!(*c, '.' | ',' | ':' | ';' | '[' | ']' | '{' | '}' | '=' | '+' | '-' | '"' | '\'' | '>' | '<' | '@')
+        !c.is_whitespace()
+            && !matches!(
+                *c,
+                '.' | ','
+                    | ':'
+                    | ';'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '='
+                    | '+'
+                    | '-'
+                    | '"'
+                    | '\''
+                    | '>'
+                    | '<'
+                    | '@'
+            )
     });
 
-    let ident = ident_char.repeated().at_least(1).to_slice()
+    let ident = ident_char
+        .repeated()
+        .at_least(1)
+        .to_slice()
         .map(|s: &str| RawToken::Token(Token::Ident(Cow::Borrowed(s))));
 
     let comment_body = none_of("\r\n").repeated().to_slice().map(Cow::Borrowed);
@@ -103,20 +125,16 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
 
     let newline = text::newline().to(RawToken::Newline);
 
-    let whitespace = any().filter(|c: &char| c.is_inline_whitespace())
-        .repeated().at_least(1).to_slice()
+    let whitespace = any()
+        .filter(|c: &char| c.is_inline_whitespace())
+        .repeated()
+        .at_least(1)
+        .to_slice()
         .map(|s: &str| RawToken::Whitespace(s.len()));
 
     choice((
-        comment,
-        newline,
-        whitespace,
-        keyword, // Keywords MUST be checked before ident
-        num,
-        string,
-        op,
-        ctrl,
-        ident,
+        comment, newline, whitespace, keyword, // Keywords MUST be checked before ident
+        num, string, op, ctrl, ident,
     ))
     .map_with(|t, e| (t, e.span()))
     .repeated()
@@ -124,14 +142,18 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
 }
 
 // Exported for testing directly
-pub fn chumsky_lexer_pipeline<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>> {
+pub fn chumsky_lexer_pipeline<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<'a>>
+{
     raw_lexer().map(|tokens| {
-        tokens.into_iter().filter_map(|(rt, span)| match rt {
-            RawToken::Token(t) => Some((t, span)),
-            RawToken::Newline => Some((Token::Newline, span)),
-            RawToken::Comment(c) => Some((Token::Comment(c), span)),
-            RawToken::Whitespace(_) => None,
-        }).collect()
+        tokens
+            .into_iter()
+            .filter_map(|(rt, span)| match rt {
+                RawToken::Token(t) => Some((t, span)),
+                RawToken::Newline => Some((Token::Newline, span)),
+                RawToken::Comment(c) => Some((Token::Comment(c), span)),
+                RawToken::Whitespace(_) => None,
+            })
+            .collect()
     })
 }
 
@@ -140,30 +162,44 @@ pub fn lexer<'a>() -> impl Parser<'a, &'a str, Vec<(Token<'a>, Span)>, LexerErr<
 }
 
 pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
-    let raw = raw_lexer().parse(input).into_result()
-        .map_err(|errs| {
-            let source = Source::from(input);
-            let violations = errs.into_iter().map(|e| {
+    let raw = raw_lexer().parse(input).into_result().map_err(|errs| {
+        let source = Source::from(input);
+        let violations = errs
+            .into_iter()
+            .map(|e| {
                 let span = e.span();
-                let (line, col) = source.get_offset_line(span.start).map(|(_, l, c)| (l + 1, c + 1)).unwrap_or((0, 0));
+                let (line, col) = source
+                    .get_offset_line(span.start)
+                    .map(|(_, l, c)| (l + 1, c + 1))
+                    .unwrap_or((0, 0));
                 ConstraintViolation {
                     expected: Evidence::Unknown,
                     found: Evidence::Token(e.to_string()),
                     context: Context::Parsing("Lexer".to_string()),
-                    location: Location { line, column: col, offset: span.start },
+                    location: Location {
+                        line,
+                        column: col,
+                        offset: span.start,
+                    },
                     source_line: None,
                     current_context: None,
                 }
-            }).collect();
-            NasError { violations }
-        })?;
+            })
+            .collect();
+        NasError { violations }
+    })?;
 
     let mut result = Vec::new();
     let mut indent_stack = vec![0];
     let mut current_line_has_content = false;
     let mut queued_indent: Option<(usize, Span)> = None;
 
-    fn emit_dedents<'a>(stack: &mut Vec<usize>, target_indent: usize, span: Span, out: &mut Vec<(Token<'a>, Span)>) {
+    fn emit_dedents<'a>(
+        stack: &mut Vec<usize>,
+        target_indent: usize,
+        span: Span,
+        out: &mut Vec<(Token<'a>, Span)>,
+    ) {
         while let Some(&top) = stack.last() {
             if top > target_indent {
                 stack.pop();
@@ -236,7 +272,7 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
     if let Some((last_tok, _)) = result.last() {
         if *last_tok != Token::Newline && !matches!(last_tok, Token::Dedent(_)) {
-             result.push((Token::Newline, eof_span));
+            result.push((Token::Newline, eof_span));
         }
     }
 

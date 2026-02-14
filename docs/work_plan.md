@@ -1,5 +1,19 @@
 # NAS Engine Work Plan
 
+## Core Assumptions (LLM Runtime)
+- The NAS “current” state is always the latest state and is placed at the end of the LLM’s message sequence by the host framework.
+- The host framework guarantees there is exactly **one** current NAS state instance in-context (no stale snapshots, no merge/rebase of multiple state versions inside NAS).
+
+## System Settings (`__nas__.settings`)
+- `__nas__.settings.transaction_atomic_mode` (bool, default `true`): when `false`, execution becomes non-atomic (continue after errors; collect trace + violations).
+- `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`).
+
+## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
+- Table internal representation uses `{"__type":"table","fields":[...],"rows":[...]}` and is formatted as TOON tabular arrays when `report.format = "toon"`.
+- Condition paths (e.g. `users[age>18].name = "Adult"`):
+  - If **0 rows match**, emit a warning to the trace and treat the statement as a no-op (no validation errors).
+  - If rows match, apply schema validation and execute updates/deletes. `+=`/`-=` on table cells follows NAS rules (number arithmetic; array push/remove).
+
 ## Phase 1: Table Type & Basic Conditions [COMPLETED]
 - [x] Lexer support for `@TABLE` and `;`.
 - [x] Parser support for `Table` value type.
@@ -27,6 +41,12 @@
 
 ## Phase 4: Optimization & Refinement [IN PROGRESS]
 - [x] Clean up of legacy tests and warnings (Lifetime warnings).
+- [x] Condition 0-match warning behavior (LLM-facing trace signal).
 - [ ] Optimization for large table queries (indexing).
 - [ ] Refinement of error messages.
+
+## v1.5 Decisions (keep aligned with LLM ergonomics)
+- Schema shape: canonical A (`__nas__.schema.users.age.__attr...`); engine also tolerates B (`__attr.fields.*`) as compatibility.
+- Missing column on matched conditional assign: dynamically create the column (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
+- Condition paths: allow deep updates (e.g. `mem[key="k"].meta.confidence = 0.9`) and multiple `[...]` segments for nested tables; 0-match emits a trace warning and skips validation.
     

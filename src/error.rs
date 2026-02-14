@@ -1,7 +1,7 @@
 //! 定义 NAS 引擎使用的统一错误类型。
 
-use serde::Serialize;
 use crate::value::Value;
+use serde::Serialize;
 use std::fmt;
 
 /// 统一的错误类型：结构化容器
@@ -16,7 +16,9 @@ impl NasError {
     }
 
     pub fn single(violation: ConstraintViolation) -> Self {
-        Self { violations: vec![violation] }
+        Self {
+            violations: vec![violation],
+        }
     }
 }
 
@@ -24,9 +26,17 @@ impl std::error::Error for NasError {}
 
 impl fmt::Display for NasError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "NAS Execution Failed with {} violations:", self.violations.len())?;
+        write!(
+            f,
+            "NAS Execution Failed with {} violations:",
+            self.violations.len()
+        )?;
         for v in &self.violations {
-            write!(f, "\n  - [{}] Expected {:?}, Found {:?}", v.context, v.expected, v.found)?;
+            write!(
+                f,
+                "\n  - [{}] Expected {:?}, Found {:?}",
+                v.context, v.expected, v.found
+            )?;
             if let Some(loc) = &v.source_line {
                 write!(f, "\n    At: {}", loc)?;
             }

@@ -38,8 +38,10 @@ d = 300
     match lex(script) {
         Ok(tokens) => {
             println!("DEBUG: Lexer tokens count: {}", tokens.len());
-            for t in tokens { println!("{:?}", t); }
-        },
+            for t in tokens {
+                println!("{:?}", t);
+            }
+        }
         Err(e) => println!("DEBUG: Lexer error: {:?}", e),
     }
     let (stmts, _) = parse_recovery(script);
@@ -67,20 +69,36 @@ d = 300
         println!("DEBUG: Final state: {}", json);
         assert_eq!(json["a"], 200.0, "Root assignment a=200 failed");
         assert_eq!(json["d"], 300.0, "Root assignment d=300 failed");
-        assert_eq!(json["b"]["c"]["s"]["o"], "gg", "Nested assignment o=\"gg\" failed");
-        assert_eq!(json["b"]["c"]["a"]["z"]["e"], 3.0, "Nested assignment e=3 inside z inside a failed");
+        assert_eq!(
+            json["b"]["c"]["s"]["o"], "gg",
+            "Nested assignment o=\"gg\" failed"
+        );
+        assert_eq!(
+            json["b"]["c"]["a"]["z"]["e"], 3.0,
+            "Nested assignment e=3 inside z inside a failed"
+        );
     } else {
         panic!("Final state is None (Execution failed atomically?)");
     }
 
     // Verify Trace
-    let failures: Vec<_> = output.trace.iter().filter(|e| matches!(e, TraceEvent::Failure(_))).collect();
+    let failures: Vec<_> = output
+        .trace
+        .iter()
+        .filter(|e| matches!(e, TraceEvent::Failure(_)))
+        .collect();
     assert!(failures.len() >= 5, "Expected at least 5 failures");
 
-    let warnings: Vec<_> = output.trace.iter().filter(|e| matches!(e, TraceEvent::Warning(_, _, _))).collect();
+    let warnings: Vec<_> = output
+        .trace
+        .iter()
+        .filter(|e| matches!(e, TraceEvent::Warning(_, _, _)))
+        .collect();
     assert!(warnings.len() >= 1, "Expected at least 1 warning for 'y:'");
     match warnings[0] {
-        TraceEvent::Warning(msg, _, _) => assert!(msg.contains("Empty block"), "Warning message mismatch"),
+        TraceEvent::Warning(msg, _, _) => {
+            assert!(msg.contains("Empty block"), "Warning message mismatch")
+        }
         _ => panic!("Expected warning"),
     }
 }

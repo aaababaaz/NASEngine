@@ -37,4 +37,3 @@ fn test_parse_object() {
         _ => panic!(),
     }
 }
-        

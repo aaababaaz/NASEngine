@@ -36,13 +36,17 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                 // If it's empty, "key:" alone
                 writeln!(out, "{}{}:", indent, k).unwrap();
                 for (sub_k, sub_v) in map {
-                    if sub_k == "__nas__" { continue; } // Hide system internal state
+                    if sub_k == "__nas__" {
+                        continue;
+                    } // Hide system internal state
                     format_recursive(out, sub_v, depth + 1, Some(sub_k));
                 }
             } else {
                 // Root object or inline anonymous? Root usually has no key.
                 for (sub_k, sub_v) in map {
-                    if sub_k == "__nas__" { continue; }
+                    if sub_k == "__nas__" {
+                        continue;
+                    }
                     format_recursive(out, sub_v, depth, Some(sub_k));
                 }
             }
@@ -113,13 +117,19 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
     }
 }
 
-fn format_table(out: &mut String, obj: &serde_json::Map<String, Value>, depth: usize, key: Option<&str>) {
+fn format_table(
+    out: &mut String,
+    obj: &serde_json::Map<String, Value>,
+    depth: usize,
+    key: Option<&str>,
+) {
     let indent = "  ".repeat(depth);
     let fields_val = obj.get("fields").and_then(|v| v.as_array());
     let rows_val = obj.get("rows").and_then(|v| v.as_array());
 
     if let (Some(fields_arr), Some(rows_arr)) = (fields_val, rows_val) {
-        let fields: Vec<String> = fields_arr.iter()
+        let fields: Vec<String> = fields_arr
+            .iter()
             .map(|v| v.as_str().unwrap_or("").to_string())
             .collect();
         let rows_len = rows_arr.len();
@@ -151,7 +161,12 @@ fn format_prim(v: &Value) -> String {
         Value::String(s) => {
             let needs_quote = s.is_empty()
                 || s.trim() != s
-                || s.contains(|c| matches!(c, ':' | '"' | '\\' | '[' | ']' | '{' | '}' | '\n' | '\r' | '\t' | ','))
+                || s.contains(|c| {
+                    matches!(
+                        c,
+                        ':' | '"' | '\\' | '[' | ']' | '{' | '}' | '\n' | '\r' | '\t' | ','
+                    )
+                })
                 || s.starts_with('-')
                 || matches!(s.as_str(), "true" | "false" | "null");
 
@@ -160,9 +175,8 @@ fn format_prim(v: &Value) -> String {
             } else {
                 s.to_string()
             }
-        },
+        }
         Value::Null => "null".to_string(),
-        _ => v.to_string() // Number, Bool
+        _ => v.to_string(), // Number, Bool
     }
 }
-        

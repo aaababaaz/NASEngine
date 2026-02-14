@@ -1,5 +1,5 @@
 use nas_engine::ast::PathSegment;
-use nas_engine::parser::{test_parse_segment, test_parse_path};
+use nas_engine::parser::{test_parse_path, test_parse_segment};
 use pretty_assertions::assert_eq;
 
 // 辅助函数：提取 Segment 的文本内容
@@ -19,9 +19,9 @@ fn test_path_segment_parsing() {
         ("角色", "角色"),
         ("\"角色\"", "角色"),
         ("'123'", "123"),
-        ("123", "123"), // Index
+        ("123", "123"),             // Index
         ("阿棒 大大", "阿棒 大大"), // Space ident
-        ("理想1+1", "理想1+1"), // Mixed ident
+        ("理想1+1", "理想1+1"),     // Mixed ident
     ];
 
     for (input, expected) in cases {
@@ -35,7 +35,12 @@ fn test_path_segment_parsing() {
 fn test_full_path() {
     let input = "角色.乌鸦.装备.武器";
     let res = test_parse_path(input).unwrap();
-    let segments: Vec<String> = res.value.segments.iter().map(|s| get_segment_text(&s.value)).collect();
+    let segments: Vec<String> = res
+        .value
+        .segments
+        .iter()
+        .map(|s| get_segment_text(&s.value))
+        .collect();
     assert_eq!(segments, vec!["角色", "乌鸦", "装备", "武器"]);
 }
 
@@ -43,7 +48,12 @@ fn test_full_path() {
 fn test_indices() {
     let input = "items[0].val";
     let res = test_parse_path(input).unwrap();
-    let segments: Vec<String> = res.value.segments.iter().map(|s| get_segment_text(&s.value)).collect();
+    let segments: Vec<String> = res
+        .value
+        .segments
+        .iter()
+        .map(|s| get_segment_text(&s.value))
+        .collect();
     assert_eq!(segments, vec!["items", "0", "val"]);
 }
 
@@ -51,6 +61,11 @@ fn test_indices() {
 fn test_dot_index() {
     let input = "items.0.val";
     let res = test_parse_path(input).unwrap();
-    let segments: Vec<String> = res.value.segments.iter().map(|s| get_segment_text(&s.value)).collect();
+    let segments: Vec<String> = res
+        .value
+        .segments
+        .iter()
+        .map(|s| get_segment_text(&s.value))
+        .collect();
     assert_eq!(segments, vec!["items", "0", "val"]);
 }

@@ -2,7 +2,11 @@ use nas_engine::lexer::{lex, Token};
 use pretty_assertions::assert_eq;
 
 fn lex_script(script: &str) -> Vec<Token<'_>> {
-    lex(script).unwrap().into_iter().map(|(tok, _)| tok).collect()
+    lex(script)
+        .unwrap()
+        .into_iter()
+        .map(|(tok, _)| tok)
+        .collect()
 }
 
 // Helper to compare tokens ignoring indent/dedent widths for backward compatibility
@@ -10,13 +14,14 @@ fn tokens_match_ignoring_widths(actual: &[Token], expected: &[Token]) -> bool {
     if actual.len() != expected.len() {
         return false;
     }
-    actual.iter().zip(expected.iter()).all(|(a, e)| {
-        match (a, e) {
+    actual
+        .iter()
+        .zip(expected.iter())
+        .all(|(a, e)| match (a, e) {
             (Token::Indent(_), Token::Indent(_)) => true,
             (Token::Dedent(_), Token::Dedent(_)) => true,
             (a, e) => a == e,
-        }
-    })
+        })
 }
 
 // Wrapper that uses width-ignoring comparison
@@ -118,7 +123,7 @@ schema user:
         Token::Ident("user".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(4),
+        Token::Indent(4),
         Token::Comment(" User ID block comment".to_string().into()),
         Token::Newline,
         Token::Comment(" User ID field comment".to_string().into()),
@@ -129,7 +134,7 @@ schema user:
         Token::Ident("string".to_string().into()),
         Token::Comment(" Trailing field comment".to_string().into()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Eof,
     ];
     assert_tokens_eq(lex_script(script), expected);
@@ -173,7 +178,6 @@ fn multiple_lines_no_trailing_newline() {
     assert_tokens_eq(lex_script(script), expected);
 }
 
-
 #[test]
 fn lexer_should_ignore_leading_newlines_and_whitespace() {
     let script = "\n  \na = 1";
@@ -210,12 +214,12 @@ fn block_with_no_trailing_newline() {
         Token::Ident("ctx".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(2),
+        Token::Indent(2),
         Token::Ident("a".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Eof,
     ];
     assert_tokens_eq(lex_script(script), expected);
@@ -235,7 +239,7 @@ ctx:
         Token::Ident("ctx".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(2),
+        Token::Indent(2),
         Token::Ident("a".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
@@ -244,17 +248,17 @@ ctx:
         Token::Ident("b".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(4),
+        Token::Indent(4),
         Token::Ident("c".to_string().into()),
         Token::Assign,
         Token::Bool(true),
         Token::Newline,
-         Token::Dedent(2),
+        Token::Dedent(2),
         Token::Ident("d".to_string().into()),
         Token::Assign,
         Token::Str("string".to_string().into()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Eof,
     ];
     assert_tokens_eq(lex_script(script), expected);
@@ -285,7 +289,10 @@ block:
     // Note: The specific Dedent value depends on stack.
     // 4 -> 2 means Dedent(2) (because previous was 2).
 
-    let dedents = tokens.iter().filter(|t| matches!(t, Token::Dedent(_))).count();
+    let dedents = tokens
+        .iter()
+        .filter(|t| matches!(t, Token::Dedent(_)))
+        .count();
     assert!(dedents >= 2); // Dedent from 4->2, Dedent from 2->0.
 }
 
@@ -359,7 +366,6 @@ fn crlf_line_endings_support() {
     assert_tokens_eq(lex_script(script), expected);
 }
 
-
 #[test]
 fn should_handle_simple_indent_dedent() {
     let script = r#"
@@ -371,12 +377,12 @@ b = 2
         Token::Ident("ctx".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(4),
+        Token::Indent(4),
         Token::Ident("a".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Ident("b".to_string().into()),
         Token::Assign,
         Token::Num("2".to_string()),
@@ -400,21 +406,21 @@ e = 3
         Token::Ident("a".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(4),
+        Token::Indent(4),
         Token::Ident("b".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(8),
+        Token::Indent(8),
         Token::Ident("c".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-         Token::Dedent(4),
+        Token::Dedent(4),
         Token::Ident("d".to_string().into()),
         Token::Assign,
         Token::Num("2".to_string()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Ident("e".to_string().into()),
         Token::Assign,
         Token::Num("3".to_string()),
@@ -465,13 +471,13 @@ c = 2
         Token::Ident("a".to_string().into()),
         Token::Colon,
         Token::Newline,
-         Token::Indent(4),
+        Token::Indent(4),
         // Blank lines logic: skipped.
         Token::Ident("b".to_string().into()),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-         Token::Dedent(0),
+        Token::Dedent(0),
         Token::Ident("c".to_string().into()),
         Token::Assign,
         Token::Num("2".to_string()),
@@ -481,7 +487,6 @@ c = 2
     let actual_tokens = lex_script(script);
     assert_tokens_eq(actual_tokens, expected_tokens);
 }
-
 
 #[test]
 fn should_handle_script_not_with_initial_indentation() {
@@ -498,7 +503,11 @@ fn should_handle_script_not_with_initial_indentation() {
     let expected_tokens = vec![
         // Initial newline skipped
         Token::Indent(2),
-        Token::Comment(" This script starts with an indentation level.".to_string().into()),
+        Token::Comment(
+            " This script starts with an indentation level."
+                .to_string()
+                .into(),
+        ),
         Token::Newline,
         Token::Ident("a".to_string().into()),
         Token::Assign,
@@ -556,11 +565,14 @@ fn test_empty_and_whitespace_comments() {
     assert_tokens_eq(lex_script(script), expected_tokens);
 }
 
-
 #[test]
 fn should_tokenize_schema_keyword() {
     let script = "schema";
-    let expected_tokens = vec![Token::Ident("schema".to_string().into()), Token::Newline, Token::Eof];
+    let expected_tokens = vec![
+        Token::Ident("schema".to_string().into()),
+        Token::Newline,
+        Token::Eof,
+    ];
     let actual_tokens = lex_script(script);
     assert_tokens_eq(actual_tokens, expected_tokens);
 }

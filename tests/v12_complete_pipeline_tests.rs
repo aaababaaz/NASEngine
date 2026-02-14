@@ -1,5 +1,8 @@
-use nas_engine::{parser::parse, ast::{Statement, PathSegment as AstPathSegment}};
 use nas_engine::lexer::{lex, Token};
+use nas_engine::{
+    ast::{PathSegment as AstPathSegment, Statement},
+    parser::parse,
+};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -48,8 +51,15 @@ user:
     // We only check structure roughly as exact comparison requires verbose setup
     assert_eq!(statements.len(), 1);
     match &statements[0].value {
-        Statement::Block { path, statements: body, .. } => {
-            assert_eq!(path.value.segments[0].value, AstPathSegment::Ident(std::borrow::Cow::Borrowed("user")));
+        Statement::Block {
+            path,
+            statements: body,
+            ..
+        } => {
+            assert_eq!(
+                path.value.segments[0].value,
+                AstPathSegment::Ident(std::borrow::Cow::Borrowed("user"))
+            );
             assert_eq!(body.len(), 2);
         }
         _ => panic!("Expected Block"),

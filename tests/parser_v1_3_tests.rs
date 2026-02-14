@@ -9,7 +9,10 @@ fn test_v1_3_dot_indexing_types() {
     let segments = output.value.segments;
     match &segments[1].value {
         PathSegment::Index(i) => assert_eq!(*i, 0),
-        _ => panic!("Second segment should be Index via dot syntax, got {:?}", segments[1].value),
+        _ => panic!(
+            "Second segment should be Index via dot syntax, got {:?}",
+            segments[1].value
+        ),
     }
 }
 
@@ -20,7 +23,10 @@ fn test_v1_3_bracket_indexing_types() {
     let segments = output.value.segments;
     match &segments[1].value {
         PathSegment::Index(i) => assert_eq!(*i, 10),
-        _ => panic!("Second segment should be Index via brackets, got {:?}", segments[1].value),
+        _ => panic!(
+            "Second segment should be Index via brackets, got {:?}",
+            segments[1].value
+        ),
     }
 }
 
@@ -39,4 +45,3 @@ fn test_mixed_chaining() {
         _ => panic!("Expected Index(0) at [4], got {:?}", segments[4].value),
     }
 }
-        

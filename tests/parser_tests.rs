@@ -1,9 +1,9 @@
-use nas_engine::ast::{Statement, Path, PathSegment, AssignOp, Value, Spanned};
+use chumsky::span::SimpleSpan;
+use nas_engine::ast::{AssignOp, Path, PathSegment, Spanned, Statement, Value};
 use nas_engine::lexer::{lex, Token};
-use nas_engine::parser::{parse};
+use nas_engine::parser::parse;
 use pretty_assertions::assert_eq;
 use std::borrow::Cow;
-use chumsky::span::SimpleSpan;
 
 // Helper to create dummy spanned
 fn s<T>(value: T) -> Spanned<T> {
@@ -12,20 +12,27 @@ fn s<T>(value: T) -> Spanned<T> {
 
 // Helper to create Spanned<Path> from string
 fn p(path_str: &str) -> Spanned<Path<'_>> {
-    let segments = path_str.split('.').map(|part| {
-        if part.ends_with(']') && part.contains('[') {
-            let parts: Vec<&str> = part.split('[').collect();
-            let name = parts[0];
-            let idx = parts[1].trim_end_matches(']').parse::<usize>().unwrap();
-            vec![
-                s(PathSegment::Ident(Cow::Owned(name.to_string()))),
-                s(PathSegment::Index(idx))
-            ]
-        } else {
-            vec![s(PathSegment::Ident(Cow::Owned(part.to_string())))]
-        }
-    }).flatten().collect();
-    s(Path { absolute: false, segments })
+    let segments = path_str
+        .split('.')
+        .map(|part| {
+            if part.ends_with(']') && part.contains('[') {
+                let parts: Vec<&str> = part.split('[').collect();
+                let name = parts[0];
+                let idx = parts[1].trim_end_matches(']').parse::<usize>().unwrap();
+                vec![
+                    s(PathSegment::Ident(Cow::Owned(name.to_string()))),
+                    s(PathSegment::Index(idx)),
+                ]
+            } else {
+                vec![s(PathSegment::Ident(Cow::Owned(part.to_string())))]
+            }
+        })
+        .flatten()
+        .collect();
+    s(Path {
+        absolute: false,
+        segments,
+    })
 }
 
 // Strip spans helpers (Copied from complete_tdd_tests for isolation)
@@ -35,33 +42,56 @@ fn strip_spans_from_value(value: &Value) -> Value<'static> {
         Value::Bool(b) => Value::Bool(*b),
         Value::Number(n) => Value::Number(*n),
         Value::String(s) => Value::String(Cow::Owned(s.to_string())),
-        Value::Array(arr) => Value::Array(arr.iter().map(|v| {
-            Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
-        }).collect()),
-        Value::Object(obj) => Value::Object(obj.iter().map(|(k, v)| {
-            (Cow::Owned(k.to_string()), Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)))
-        }).collect()),
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|v| Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)))
+                .collect(),
+        ),
+        Value::Object(obj) => Value::Object(
+            obj.iter()
+                .map(|(k, v)| {
+                    (
+                        Cow::Owned(k.to_string()),
+                        Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)),
+                    )
+                })
+                .collect(),
+        ),
         Value::Table { fields, rows } => Value::Table {
             fields: fields.iter().map(|f| Cow::Owned(f.to_string())).collect(),
-            rows: rows.iter().map(|row| row.iter().map(|v| {
-                Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
-            }).collect()).collect()
+            rows: rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|v| {
+                            Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
+                        })
+                        .collect()
+                })
+                .collect(),
         },
     }
 }
 
 fn strip_spans_from_path(path: &Path) -> Path<'static> {
-    let segments = path.segments.iter().map(|seg| {
-        let value = match &seg.value {
-            PathSegment::Ident(s) => PathSegment::Ident(Cow::Owned(s.to_string())),
-            PathSegment::Quoted(s) => PathSegment::Quoted(Cow::Owned(s.to_string())),
-            PathSegment::Index(i) => PathSegment::Index(*i),
-            PathSegment::Bracketed(s) => PathSegment::Bracketed(Cow::Owned(s.to_string())),
-            PathSegment::Condition(_) => panic!("Not supported in parser test helper yet"),
-        };
-        Spanned::new(value, SimpleSpan::new(0, 0))
-    }).collect();
-    Path { absolute: path.absolute, segments }
+    let segments = path
+        .segments
+        .iter()
+        .map(|seg| {
+            let value = match &seg.value {
+                PathSegment::Ident(s) => PathSegment::Ident(Cow::Owned(s.to_string())),
+                PathSegment::Quoted(s) => PathSegment::Quoted(Cow::Owned(s.to_string())),
+                PathSegment::Index(i) => PathSegment::Index(*i),
+                PathSegment::Bracketed(s) => PathSegment::Bracketed(Cow::Owned(s.to_string())),
+                PathSegment::Condition(_) => panic!("Not supported in parser test helper yet"),
+            };
+            Spanned::new(value, SimpleSpan::new(0, 0))
+        })
+        .collect();
+    Path {
+        absolute: path.absolute,
+        segments,
+    }
 }
 
 #[test]
@@ -88,7 +118,11 @@ fn parser_should_handle_basic_assignments() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -102,10 +136,28 @@ fn parser_should_handle_basic_assignments() {
     };
 
     match (&statements[0].value, &expected_stmt1) {
-        (Statement::Assignment { path: p1, value: v1, op: o1, .. },
-         Statement::Assignment { path: p2, value: v2, op: o2, .. }) => {
-            assert_eq!(strip_spans_from_path(&p1.value), strip_spans_from_path(&p2.value));
-            assert_eq!(strip_spans_from_value(&v1.value), strip_spans_from_value(&v2.value));
+        (
+            Statement::Assignment {
+                path: p1,
+                value: v1,
+                op: o1,
+                ..
+            },
+            Statement::Assignment {
+                path: p2,
+                value: v2,
+                op: o2,
+                ..
+            },
+        ) => {
+            assert_eq!(
+                strip_spans_from_path(&p1.value),
+                strip_spans_from_path(&p2.value)
+            );
+            assert_eq!(
+                strip_spans_from_value(&v1.value),
+                strip_spans_from_value(&v2.value)
+            );
             assert_eq!(o1, o2);
         }
         _ => panic!("Mismatch"),
@@ -135,7 +187,11 @@ fn parser_should_handle_simple_context_block() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -159,7 +215,11 @@ fn parser_should_handle_simplest_context_block() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -181,19 +241,19 @@ e = 3
         Token::Colon,
         Token::Newline,
         Token::Indent(2),
-            Token::Ident("b".to_string().into()),
-            Token::Assign,
-            Token::Num("1".to_string()),
-            Token::Newline,
-            Token::Ident("c".to_string().into()),
-            Token::Colon,
-            Token::Newline,
-            Token::Indent(4),
-                Token::Ident("d".to_string().into()),
-                Token::Assign,
-                Token::Num("2".to_string()),
-                Token::Newline,
-            Token::Dedent(2),
+        Token::Ident("b".to_string().into()),
+        Token::Assign,
+        Token::Num("1".to_string()),
+        Token::Newline,
+        Token::Ident("c".to_string().into()),
+        Token::Colon,
+        Token::Newline,
+        Token::Indent(4),
+        Token::Ident("d".to_string().into()),
+        Token::Assign,
+        Token::Num("2".to_string()),
+        Token::Newline,
+        Token::Dedent(2),
         Token::Dedent(0),
         Token::Ident("e".to_string().into()),
         Token::Assign,
@@ -202,7 +262,11 @@ e = 3
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -243,43 +307,109 @@ g = "aeedd"
     "#;
 
     let expected_tokens = vec![
-        Token::Ident("a".to_string().into()), Token::Colon, Token::Comment(" aasde".to_string().into()), Token::Newline,
+        Token::Ident("a".to_string().into()),
+        Token::Colon,
+        Token::Comment(" aasde".to_string().into()),
+        Token::Newline,
         Token::Indent(4),
-        Token::Ident("b".to_string().into()), Token::Dot, Token::Ident("d".to_string().into()), Token::Colon, Token::Newline,
+        Token::Ident("b".to_string().into()),
+        Token::Dot,
+        Token::Ident("d".to_string().into()),
+        Token::Colon,
+        Token::Newline,
         Token::Indent(8),
-        Token::Ident("a".to_string().into()), Token::Assign, Token::Num("123".to_string()), Token::Newline,
-        Token::Ident("b".to_string().into()), Token::Assign, Token::Str("asd".to_string().into()), Token::Newline,
-        Token::Ident("c".to_string().into()), Token::Colon, Token::Newline,
+        Token::Ident("a".to_string().into()),
+        Token::Assign,
+        Token::Num("123".to_string()),
+        Token::Newline,
+        Token::Ident("b".to_string().into()),
+        Token::Assign,
+        Token::Str("asd".to_string().into()),
+        Token::Newline,
+        Token::Ident("c".to_string().into()),
+        Token::Colon,
+        Token::Newline,
         Token::Indent(10),
-        Token::Ident("a".to_string().into()), Token::Assign, Token::Str("abcd".to_string().into()), Token::Newline,
+        Token::Ident("a".to_string().into()),
+        Token::Assign,
+        Token::Str("abcd".to_string().into()),
+        Token::Newline,
         Token::Dedent(8),
-        Token::Ident("ccdd".to_string().into()), Token::Assign, Token::Str("ass".to_string().into()), Token::Newline,
+        Token::Ident("ccdd".to_string().into()),
+        Token::Assign,
+        Token::Str("ass".to_string().into()),
+        Token::Newline,
         Token::Dedent(4),
-        Token::Ident("accc".to_string().into()), Token::Assign, Token::Str("absf".to_string().into()), Token::Newline,
-        Token::Ident("e".to_string().into()), Token::Dot, Token::Ident("f".to_string().into()), Token::Dot, Token::Ident("g".to_string().into()), Token::Colon, Token::Newline,
+        Token::Ident("accc".to_string().into()),
+        Token::Assign,
+        Token::Str("absf".to_string().into()),
+        Token::Newline,
+        Token::Ident("e".to_string().into()),
+        Token::Dot,
+        Token::Ident("f".to_string().into()),
+        Token::Dot,
+        Token::Ident("g".to_string().into()),
+        Token::Colon,
+        Token::Newline,
         Token::Indent(6),
-        Token::Ident("aww".to_string().into()), Token::Assign, Token::Num("25535".to_string()), Token::Newline,
-        Token::Ident("y".to_string().into()), Token::Assign, Token::Str("gg".to_string().into()), Token::Newline,
+        Token::Ident("aww".to_string().into()),
+        Token::Assign,
+        Token::Num("25535".to_string()),
+        Token::Newline,
+        Token::Ident("y".to_string().into()),
+        Token::Assign,
+        Token::Str("gg".to_string().into()),
+        Token::Newline,
         Token::Dedent(4),
-        Token::Ident("ccc".to_string().into()), Token::Assign, Token::Str("sss".to_string().into()), Token::Newline,
+        Token::Ident("ccc".to_string().into()),
+        Token::Assign,
+        Token::Str("sss".to_string().into()),
+        Token::Newline,
         Token::Dedent(0),
-        Token::Ident("b".to_string().into()), Token::Assign, Token::Num("2".to_string()), Token::Newline,
-        Token::Ident("c".to_string().into()), Token::Dot, Token::Ident("d".to_string().into()), Token::Colon, Token::Newline,
+        Token::Ident("b".to_string().into()),
+        Token::Assign,
+        Token::Num("2".to_string()),
+        Token::Newline,
+        Token::Ident("c".to_string().into()),
+        Token::Dot,
+        Token::Ident("d".to_string().into()),
+        Token::Colon,
+        Token::Newline,
         Token::Indent(4),
-        Token::Ident("ok".to_string().into()), Token::Assign, Token::Str("asd".to_string().into()), Token::Newline,
-        Token::Ident("kk".to_string().into()), Token::Colon, Token::Newline,
+        Token::Ident("ok".to_string().into()),
+        Token::Assign,
+        Token::Str("asd".to_string().into()),
+        Token::Newline,
+        Token::Ident("kk".to_string().into()),
+        Token::Colon,
+        Token::Newline,
         Token::Indent(8),
-        Token::Ident("cc".to_string().into()), Token::Assign, Token::Num("123".to_string()), Token::Newline,
-        Token::Ident("ee".to_string().into()), Token::Assign, Token::Num("456".to_string()), Token::Newline,
+        Token::Ident("cc".to_string().into()),
+        Token::Assign,
+        Token::Num("123".to_string()),
+        Token::Newline,
+        Token::Ident("ee".to_string().into()),
+        Token::Assign,
+        Token::Num("456".to_string()),
+        Token::Newline,
         Token::Dedent(4),
-        Token::Ident("ccc".to_string().into()), Token::Assign, Token::Str("abc".to_string().into()), Token::Newline,
+        Token::Ident("ccc".to_string().into()),
+        Token::Assign,
+        Token::Str("abc".to_string().into()),
+        Token::Newline,
         Token::Dedent(0),
-        Token::Ident("g".to_string().into()), Token::Assign, Token::Str("aeedd".to_string().into()),
+        Token::Ident("g".to_string().into()),
+        Token::Assign,
+        Token::Str("aeedd".to_string().into()),
         Token::Newline,
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).expect("Should parse");

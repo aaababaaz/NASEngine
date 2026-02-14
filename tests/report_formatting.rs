@@ -1,4 +1,4 @@
-use nas_engine::{execute, ExecutionInput, State, create_report};
+use nas_engine::{create_report, execute, ExecutionInput, State};
 use regex::Regex;
 
 fn strip_ansi(s: &str) -> String {
@@ -9,7 +9,10 @@ fn strip_ansi(s: &str) -> String {
 #[test]
 fn test_report_contains_ariadne_art_on_error() {
     let script = "x = 10\nx += \"string\""; // Type error
-    let out = execute(ExecutionInput { script: script.to_string(), initial_state: State::new() });
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: State::new(),
+    });
 
     assert!(out.error.is_some());
 
@@ -32,7 +35,10 @@ fn test_report_contains_ariadne_art_on_error() {
 fn test_report_alignment_with_unicode() {
     // Chinese characters take 3 bytes. If span handling is wrong (char vs byte), the caret will point to wrong place or panic.
     let script = "角色 = 1\n角色 += \"error\"";
-    let out = execute(ExecutionInput { script: script.to_string(), initial_state: State::new() });
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: State::new(),
+    });
 
     let report = create_report(&out, script);
     let clean_report = strip_ansi(&report);
@@ -43,4 +49,3 @@ fn test_report_alignment_with_unicode() {
     // The error is on line 2
     assert!(clean_report.contains("2 │ 角色 += \"error\""));
 }
-        

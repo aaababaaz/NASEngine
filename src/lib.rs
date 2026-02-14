@@ -7,15 +7,16 @@ pub mod engine;
 pub mod error;
 pub mod lexer;
 pub mod parser;
-pub mod token;
-pub mod value;
 pub mod reporting;
+pub mod token;
 pub mod toon;
+pub mod value;
 
 // Re-export core items
-pub use engine::{execute, ExecutionInput, ExecutionOutput, State, StateDiff, TraceEvent, ExecStep};
+pub use engine::{
+    execute, ExecStep, ExecutionInput, ExecutionOutput, State, StateDiff, TraceEvent,
+};
+pub use error::{ConstraintViolation, Evidence, NasError, SchemaType};
 pub use parser::NasParser;
-pub use value::Value;
-pub use error::{NasError, ConstraintViolation, Evidence, SchemaType};
 pub use reporting::create_report;
-        
+pub use value::Value;

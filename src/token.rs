@@ -1,8 +1,8 @@
 //! NAS 词法单元定义。
 
+use chumsky::span::SimpleSpan;
 use std::borrow::Cow;
 use std::fmt;
-use chumsky::span::SimpleSpan;
 
 pub type Span = SimpleSpan;
 
@@ -15,11 +15,11 @@ pub enum Token<'a> {
     Ident(Cow<'a, str>),
 
     // Operators
-    Assign, // =
+    Assign,    // =
     AddAssign, // +=
     SubAssign, // -=
 
-    Plus, // +
+    Plus,  // +
     Minus, // -
 
     // Comparison (NoSQL)

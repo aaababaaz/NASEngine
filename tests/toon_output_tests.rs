@@ -85,4 +85,3 @@ fn test_toon_quoting() {
     let output2 = ToonFormatter::format(&v2);
     assert_eq!(output2, "key: normal");
 }
-        

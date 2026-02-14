@@ -1,4 +1,4 @@
-use nas_engine::{execute, ExecutionInput, State, create_report};
+use nas_engine::{create_report, execute, ExecutionInput, State};
 
 #[test]
 fn test_trace_validation() {
@@ -41,20 +41,50 @@ d = 300
     println!("Report output:\n{}", report);
 
     // Verify Successes with Full Paths
-    assert!(report.contains("✓ Line 2: a = 200"), "Missing success for a=200");
-    assert!(report.contains("✓ Line 8: b.c.s.o = \"gg\""), "Missing success for o=\"gg\"");
-    assert!(report.contains("✓ Line 16: b.c.a.z.e = 3.0"), "Missing success for e=3");
-    assert!(report.contains("✓ Line 18: d = 300"), "Missing success for d=300");
+    assert!(
+        report.contains("✓ Line 2: a = 200"),
+        "Missing success for a=200"
+    );
+    assert!(
+        report.contains("✓ Line 8: b.c.s.o = \"gg\""),
+        "Missing success for o=\"gg\""
+    );
+    assert!(
+        report.contains("✓ Line 16: b.c.a.z.e = 3.0"),
+        "Missing success for e=3"
+    );
+    assert!(
+        report.contains("✓ Line 18: d = 300"),
+        "Missing success for d=300"
+    );
 
     // Verify Failures with Context (Updated to match parser output)
-    assert!(report.contains("✗ Line 5: [b.c] Error: Parsing(Unrecognized syntax: `awgaigig`.)"), "Missing/Wrong error for awgaigig");
-    assert!(report.contains("✗ Line 11: [b.c.a.l] Error: Parsing(Unrecognized syntax: `e`.)"), "Missing/Wrong error for e");
-    assert!(report.contains("✗ Line 12: [b.c.a] Error: Parsing(Unrecognized syntax: `t : yh`.)"), "Missing/Wrong error for t: yh");
-    assert!(report.contains("✗ Line 13: [b.c.a] Error: Parsing(Unrecognized syntax: `p gh`.)"), "Missing/Wrong error for p gh");
+    assert!(
+        report.contains("✗ Line 5: [b.c] Error: Parsing(Unrecognized syntax: `awgaigig`.)"),
+        "Missing/Wrong error for awgaigig"
+    );
+    assert!(
+        report.contains("✗ Line 11: [b.c.a.l] Error: Parsing(Unrecognized syntax: `e`.)"),
+        "Missing/Wrong error for e"
+    );
+    assert!(
+        report.contains("✗ Line 12: [b.c.a] Error: Parsing(Unrecognized syntax: `t : yh`.)"),
+        "Missing/Wrong error for t: yh"
+    );
+    assert!(
+        report.contains("✗ Line 13: [b.c.a] Error: Parsing(Unrecognized syntax: `p gh`.)"),
+        "Missing/Wrong error for p gh"
+    );
 
     // oo: Unexpected indentation
-    assert!(report.contains("✗ Line 14: [b.c.a] Error: Parsing(Unexpected indentation block.)"), "Missing error for oo");
+    assert!(
+        report.contains("✗ Line 14: [b.c.a] Error: Parsing(Unexpected indentation block.)"),
+        "Missing error for oo"
+    );
 
     // Verify Warning
-    assert!(report.contains("⚠ Line 6: [b.c] Warning: Empty block: y :"), "Missing warning for y:");
+    assert!(
+        report.contains("⚠ Line 6: [b.c] Warning: Empty block: y :"),
+        "Missing warning for y:"
+    );
 }

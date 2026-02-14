@@ -1,11 +1,11 @@
-use nas_engine::ast::{Statement, Path, PathSegment, AssignOp, Value, Spanned, ConditionExpr};
+use chumsky::span::SimpleSpan;
+use nas_engine::ast::{AssignOp, ConditionExpr, Path, PathSegment, Spanned, Statement, Value};
 use nas_engine::engine::{execute, ExecutionInput};
 use nas_engine::lexer::{lex, Token};
-use nas_engine::parser::{parse};
+use nas_engine::parser::parse;
 use nas_engine::State;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use chumsky::span::SimpleSpan;
 use std::borrow::Cow;
 
 // Helper to create dummy spanned
@@ -15,10 +15,14 @@ fn s<T>(value: T) -> Spanned<T> {
 
 // Helper to create Spanned<Path> from string (simple dot-separated identifiers only)
 fn p(path_str: &str) -> Spanned<Path<'_>> {
-    let segments = path_str.split('.').map(|part| {
-        s(PathSegment::Ident(Cow::Owned(part.to_string())))
-    }).collect();
-    s(Path { absolute: false, segments })
+    let segments = path_str
+        .split('.')
+        .map(|part| s(PathSegment::Ident(Cow::Owned(part.to_string()))))
+        .collect();
+    s(Path {
+        absolute: false,
+        segments,
+    })
 }
 
 // Recursively strip spans for comparison
@@ -31,11 +35,11 @@ fn strip_spans_from_condition(cond: &ConditionExpr) -> ConditionExpr<'static> {
         },
         ConditionExpr::And(l, r) => ConditionExpr::And(
             Box::new(strip_spans_from_condition(l)),
-            Box::new(strip_spans_from_condition(r))
+            Box::new(strip_spans_from_condition(r)),
         ),
         ConditionExpr::Or(l, r) => ConditionExpr::Or(
             Box::new(strip_spans_from_condition(l)),
-            Box::new(strip_spans_from_condition(r))
+            Box::new(strip_spans_from_condition(r)),
         ),
     }
 }
@@ -46,33 +50,56 @@ fn strip_spans_from_value(value: &Value) -> Value<'static> {
         Value::Bool(b) => Value::Bool(*b),
         Value::Number(n) => Value::Number(*n),
         Value::String(s) => Value::String(Cow::Owned(s.to_string())),
-        Value::Array(arr) => Value::Array(arr.iter().map(|v| {
-            Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
-        }).collect()),
-        Value::Object(obj) => Value::Object(obj.iter().map(|(k, v)| {
-            (Cow::Owned(k.to_string()), Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)))
-        }).collect()),
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|v| Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)))
+                .collect(),
+        ),
+        Value::Object(obj) => Value::Object(
+            obj.iter()
+                .map(|(k, v)| {
+                    (
+                        Cow::Owned(k.to_string()),
+                        Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0)),
+                    )
+                })
+                .collect(),
+        ),
         Value::Table { fields, rows } => Value::Table {
             fields: fields.iter().map(|f| Cow::Owned(f.to_string())).collect(),
-            rows: rows.iter().map(|row| row.iter().map(|v| {
-                Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
-            }).collect()).collect()
+            rows: rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|v| {
+                            Spanned::new(strip_spans_from_value(&v.value), SimpleSpan::new(0, 0))
+                        })
+                        .collect()
+                })
+                .collect(),
         },
     }
 }
 
 fn strip_spans_from_path(path: &Path) -> Path<'static> {
-    let segments = path.segments.iter().map(|seg| {
-        let value = match &seg.value {
-            PathSegment::Ident(s) => PathSegment::Ident(Cow::Owned(s.to_string())),
-            PathSegment::Quoted(s) => PathSegment::Quoted(Cow::Owned(s.to_string())),
-            PathSegment::Index(i) => PathSegment::Index(*i),
-            PathSegment::Bracketed(s) => PathSegment::Bracketed(Cow::Owned(s.to_string())),
-            PathSegment::Condition(c) => PathSegment::Condition(strip_spans_from_condition(c)),
-        };
-        Spanned::new(value, SimpleSpan::new(0, 0))
-    }).collect();
-    Path { absolute: path.absolute, segments }
+    let segments = path
+        .segments
+        .iter()
+        .map(|seg| {
+            let value = match &seg.value {
+                PathSegment::Ident(s) => PathSegment::Ident(Cow::Owned(s.to_string())),
+                PathSegment::Quoted(s) => PathSegment::Quoted(Cow::Owned(s.to_string())),
+                PathSegment::Index(i) => PathSegment::Index(*i),
+                PathSegment::Bracketed(s) => PathSegment::Bracketed(Cow::Owned(s.to_string())),
+                PathSegment::Condition(c) => PathSegment::Condition(strip_spans_from_condition(c)),
+            };
+            Spanned::new(value, SimpleSpan::new(0, 0))
+        })
+        .collect();
+    Path {
+        absolute: path.absolute,
+        segments,
+    }
 }
 
 #[test]
@@ -101,7 +128,11 @@ fn test_complete_tdd_basic_assignment() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -109,9 +140,17 @@ fn test_complete_tdd_basic_assignment() {
 
     // Check first statement: player.health = 100
     match &statements[0].value {
-        Statement::Assignment { path, op, value, .. } => {
-            assert_eq!(path.value.segments[0].value, PathSegment::Ident(Cow::Borrowed("player")));
-            assert_eq!(path.value.segments[1].value, PathSegment::Ident(Cow::Borrowed("health")));
+        Statement::Assignment {
+            path, op, value, ..
+        } => {
+            assert_eq!(
+                path.value.segments[0].value,
+                PathSegment::Ident(Cow::Borrowed("player"))
+            );
+            assert_eq!(
+                path.value.segments[1].value,
+                PathSegment::Ident(Cow::Borrowed("health"))
+            );
             assert_eq!(op, &AssignOp::Assign);
             match &value.value {
                 Value::Number(n) => assert_eq!(*n, 100.0),
@@ -132,12 +171,15 @@ fn test_complete_tdd_basic_assignment() {
     let final_state = output.final_state.unwrap();
 
     // Use floats for JSON number comparison
-    assert_eq!(final_state.to_json(), json!({
-        "player": {
-            "health": 100.0,
-            "score": 50.0
-        }
-    }));
+    assert_eq!(
+        final_state.to_json(),
+        json!({
+            "player": {
+                "health": 100.0,
+                "score": 50.0
+            }
+        })
+    );
 }
 
 #[test]
@@ -157,7 +199,6 @@ fn test_complete_tdd_v12_schema_assignment() {
         Token::Assign,
         Token::Str("required".to_string().into()),
         Token::Newline,
-
         Token::Ident("__nas__".to_string().into()),
         Token::Dot,
         Token::Ident("schema".to_string().into()),
@@ -170,7 +211,6 @@ fn test_complete_tdd_v12_schema_assignment() {
         Token::Assign,
         Token::Str("object".to_string().into()),
         Token::Newline,
-
         Token::Ident("__nas__".to_string().into()),
         Token::Dot,
         Token::Ident("schema".to_string().into()),
@@ -183,19 +223,16 @@ fn test_complete_tdd_v12_schema_assignment() {
         Token::Assign,
         Token::Str("User information".to_string().into()),
         Token::Newline,
-
         // Blank line is skipped by lexer, so only one newline here?
         // Actually the previous newline terminated the statement.
         // The blank line adds nothing.
         // So NO extra newline here.
-
         Token::Ident("user".to_string().into()),
         Token::Dot,
         Token::Ident("name".to_string().into()),
         Token::Assign,
         Token::Str("Alice".to_string().into()),
         Token::Newline,
-
         Token::Ident("user".to_string().into()),
         Token::Dot,
         Token::Ident("age".to_string().into()),
@@ -205,7 +242,11 @@ fn test_complete_tdd_v12_schema_assignment() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let statements = parse(source).unwrap();
@@ -247,10 +288,26 @@ fn test_complete_tdd_v12_schema_assignment() {
 
     for (i, stmt) in statements.iter().enumerate() {
         match (&stmt.value, &expected_statements[i]) {
-            (Statement::Assignment { path: p1, value: v1, .. },
-             Statement::Assignment { path: p2, value: v2, .. }) => {
-                assert_eq!(strip_spans_from_path(&p1.value), strip_spans_from_path(&p2.value));
-                assert_eq!(strip_spans_from_value(&v1.value), strip_spans_from_value(&v2.value));
+            (
+                Statement::Assignment {
+                    path: p1,
+                    value: v1,
+                    ..
+                },
+                Statement::Assignment {
+                    path: p2,
+                    value: v2,
+                    ..
+                },
+            ) => {
+                assert_eq!(
+                    strip_spans_from_path(&p1.value),
+                    strip_spans_from_path(&p2.value)
+                );
+                assert_eq!(
+                    strip_spans_from_value(&v1.value),
+                    strip_spans_from_value(&v2.value)
+                );
             }
             _ => panic!("Statement type mismatch"),
         }
@@ -268,7 +325,10 @@ fn test_complete_tdd_v12_schema_assignment() {
     let final_state = output.final_state.unwrap();
     let full_json = final_state.to_full_json();
 
-    assert_eq!(full_json["__nas__"]["schema"]["user"]["__attr"]["constraint"], "required");
+    assert_eq!(
+        full_json["__nas__"]["schema"]["user"]["__attr"]["constraint"],
+        "required"
+    );
     assert_eq!(full_json["user"]["name"], "Alice");
 }
 
@@ -289,7 +349,10 @@ config.value = 20"#;
     };
 
     let output = execute(input);
-    assert!(output.error.is_some(), "Should fail due to const constraint");
+    assert!(
+        output.error.is_some(),
+        "Should fail due to const constraint"
+    );
 }
 
 #[test]
@@ -347,7 +410,11 @@ fn test_complete_tdd_nested_context_block() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let initial_state = State::new();
@@ -361,16 +428,19 @@ fn test_complete_tdd_nested_context_block() {
 
     let final_state = output.final_state.unwrap();
     // Use floats
-    assert_eq!(final_state.to_json(), json!({
-        "game": {
-            "player": {
-                "name": "Bob",
-                "health": 80.0
-            },
-            "enemy_count": 3.0,
-            "difficulty": "hard"
-        }
-    }));
+    assert_eq!(
+        final_state.to_json(),
+        json!({
+            "game": {
+                "player": {
+                    "name": "Bob",
+                    "health": 80.0
+                },
+                "enemy_count": 3.0,
+                "difficulty": "hard"
+            }
+        })
+    );
 }
 
 #[test]
@@ -400,7 +470,11 @@ fn test_complete_tdd_unicode_support() {
         Token::Eof,
     ];
 
-    let tokens = lex(source).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(source)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     assert_eq!(tokens, expected_tokens);
 
     let initial_state = State::new();
@@ -414,12 +488,15 @@ fn test_complete_tdd_unicode_support() {
 
     let final_state = output.final_state.unwrap();
     // Use floats
-    assert_eq!(final_state.to_json(), json!({
-        "角色": {
-            "雪 莱菜": {
-                "生命值": 100.0,
-                "等级": 5.0
+    assert_eq!(
+        final_state.to_json(),
+        json!({
+            "角色": {
+                "雪 莱菜": {
+                    "生命值": 100.0,
+                    "等级": 5.0
+                }
             }
-        }
-    }));
+        })
+    );
 }

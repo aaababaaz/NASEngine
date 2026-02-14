@@ -1,6 +1,6 @@
+use nas_engine::ast::{ConditionExpr, PathSegment, Statement, Value};
 use nas_engine::lexer::{lex, Token};
 use nas_engine::parser::parse;
-use nas_engine::ast::{Statement, Value, PathSegment, ConditionExpr};
 use nas_engine::{execute, ExecutionInput, State};
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -52,32 +52,39 @@ fn test_strict_nested_table_parser() {
     assert_eq!(stmts.len(), 1);
 
     match &stmts[0].value {
-        Statement::Assignment { value, .. } => {
-            match &value.value {
-                Value::Table { fields, rows } => {
-                    assert_eq!(fields[0], "id");
-                    assert_eq!(fields[1], "sub");
-                    assert_eq!(rows.len(), 1);
-                    let row = &rows[0];
-                    assert_eq!(row.len(), 2);
-                    match &row[0].value {
-                        Value::Number(n) => assert_eq!(*n, 1.0),
-                        _ => panic!("Expected number"),
+        Statement::Assignment { value, .. } => match &value.value {
+            Value::Table { fields, rows } => {
+                assert_eq!(fields[0], "id");
+                assert_eq!(fields[1], "sub");
+                assert_eq!(rows.len(), 1);
+                let row = &rows[0];
+                assert_eq!(row.len(), 2);
+                match &row[0].value {
+                    Value::Number(n) => assert_eq!(*n, 1.0),
+                    _ => panic!("Expected number"),
+                }
+                match &row[1].value {
+                    Value::Table {
+                        fields: inner_f,
+                        rows: inner_r,
+                    } => {
+                        assert_eq!(inner_f[0], "a");
+                        assert_eq!(inner_f[1], "b");
+                        assert_eq!(inner_r.len(), 1);
+                        let inner_row = &inner_r[0];
+                        match &inner_row[0].value {
+                            Value::Number(n) => assert_eq!(*n, 10.0),
+                            _ => panic!(),
+                        }
+                        match &inner_row[1].value {
+                            Value::Number(n) => assert_eq!(*n, 20.0),
+                            _ => panic!(),
+                        }
                     }
-                    match &row[1].value {
-                        Value::Table { fields: inner_f, rows: inner_r } => {
-                            assert_eq!(inner_f[0], "a");
-                            assert_eq!(inner_f[1], "b");
-                            assert_eq!(inner_r.len(), 1);
-                            let inner_row = &inner_r[0];
-                            match &inner_row[0].value { Value::Number(n) => assert_eq!(*n, 10.0), _ => panic!() }
-                            match &inner_row[1].value { Value::Number(n) => assert_eq!(*n, 20.0), _ => panic!() }
-                        },
-                        _ => panic!("Expected inner table"),
-                    }
-                },
-                _ => panic!("Expected Value::Table"),
+                    _ => panic!("Expected inner table"),
+                }
             }
+            _ => panic!("Expected Value::Table"),
         },
         _ => panic!("Expected Assignment"),
     }
@@ -125,7 +132,7 @@ fn test_strict_unicode_table_lexer() {
         Token::Ident("张三".to_string().into()),
         Token::RBracket,
         Token::Newline,
-        Token::Eof
+        Token::Eof,
     ];
     let tokens: Vec<Token> = lex(script).unwrap().into_iter().map(|(t, _)| t).collect();
     assert_eq!(tokens, expected);
@@ -163,16 +170,28 @@ fn test_strict_condition_precedence_parser() {
                         }
                         match &**left_box {
                             ConditionExpr::And(l, r) => {
-                                match &**l { ConditionExpr::Comparison { field, .. } => assert_eq!(field, "a"), _ => panic!() }
-                                match &**r { ConditionExpr::Comparison { field, .. } => assert_eq!(field, "b"), _ => panic!() }
-                            },
+                                match &**l {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "a")
+                                    }
+                                    _ => panic!(),
+                                }
+                                match &**r {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "b")
+                                    }
+                                    _ => panic!(),
+                                }
+                            }
                             _ => panic!(),
                         }
-                    },
+                    }
                     _ => panic!(),
                 }
-            } else { panic!() }
-        },
+            } else {
+                panic!()
+            }
+        }
         _ => panic!(),
     }
 }
@@ -209,4 +228,3 @@ fn test_strict_indentation_lexer() {
     let tokens: Vec<Token> = lex(script).unwrap().into_iter().map(|(t, _)| t).collect();
     assert_eq!(tokens, expected);
 }
-    

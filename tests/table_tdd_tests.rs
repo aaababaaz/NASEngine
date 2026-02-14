@@ -1,6 +1,6 @@
+use nas_engine::ast::{PathSegment, Statement, Value};
 use nas_engine::lexer::{lex, Token};
-use nas_engine::parser::{parse};
-use nas_engine::ast::{Statement, Value, PathSegment};
+use nas_engine::parser::parse;
 use pretty_assertions::assert_eq;
 use std::borrow::Cow;
 
@@ -63,31 +63,52 @@ fn test_table_definition_parser() {
 
             match &value.value {
                 Value::Table { fields, rows } => {
-                    assert_eq!(fields, &vec![
-                        Cow::Borrowed("id"),
-                        Cow::Borrowed("name"),
-                        Cow::Borrowed("hp")
-                    ]);
+                    assert_eq!(
+                        fields,
+                        &vec![
+                            Cow::Borrowed("id"),
+                            Cow::Borrowed("name"),
+                            Cow::Borrowed("hp")
+                        ]
+                    );
 
                     assert_eq!(rows.len(), 2);
 
                     // Row 1
                     let row1 = &rows[0];
                     assert_eq!(row1.len(), 3);
-                    match &row1[0].value { Value::Number(n) => assert_eq!(*n, 1.0), _ => panic!("Wrong type") }
-                    match &row1[1].value { Value::String(s) => assert_eq!(s, "Guard"), _ => panic!("Wrong type") }
-                    match &row1[2].value { Value::Number(n) => assert_eq!(*n, 100.0), _ => panic!("Wrong type") }
+                    match &row1[0].value {
+                        Value::Number(n) => assert_eq!(*n, 1.0),
+                        _ => panic!("Wrong type"),
+                    }
+                    match &row1[1].value {
+                        Value::String(s) => assert_eq!(s, "Guard"),
+                        _ => panic!("Wrong type"),
+                    }
+                    match &row1[2].value {
+                        Value::Number(n) => assert_eq!(*n, 100.0),
+                        _ => panic!("Wrong type"),
+                    }
 
                     // Row 2
                     let row2 = &rows[1];
                     assert_eq!(row2.len(), 3);
-                    match &row2[0].value { Value::Number(n) => assert_eq!(*n, 2.0), _ => panic!("Wrong type") }
-                    match &row2[1].value { Value::String(s) => assert_eq!(s, "Bandit"), _ => panic!("Wrong type") }
-                    match &row2[2].value { Value::Number(n) => assert_eq!(*n, 80.0), _ => panic!("Wrong type") }
-                },
+                    match &row2[0].value {
+                        Value::Number(n) => assert_eq!(*n, 2.0),
+                        _ => panic!("Wrong type"),
+                    }
+                    match &row2[1].value {
+                        Value::String(s) => assert_eq!(s, "Bandit"),
+                        _ => panic!("Wrong type"),
+                    }
+                    match &row2[2].value {
+                        Value::Number(n) => assert_eq!(*n, 80.0),
+                        _ => panic!("Wrong type"),
+                    }
+                }
                 _ => panic!("Expected Value::Table"),
             }
-        },
+        }
         _ => panic!("Expected Assignment"),
     }
 }
@@ -99,17 +120,15 @@ fn test_table_with_quoted_fields_and_values() {
     let statements = parse(script).expect("Should parse table with quotes");
 
     match &statements[0].value {
-        Statement::Assignment { value, .. } => {
-            match &value.value {
-                Value::Table { fields, rows } => {
-                    assert_eq!(fields[1], "name with space");
-                    match &rows[0][1].value {
-                        Value::String(s) => assert_eq!(s, "Item One"),
-                        _ => panic!("Wrong type")
-                    }
-                },
-                _ => panic!("Expected Value::Table"),
+        Statement::Assignment { value, .. } => match &value.value {
+            Value::Table { fields, rows } => {
+                assert_eq!(fields[1], "name with space");
+                match &rows[0][1].value {
+                    Value::String(s) => assert_eq!(s, "Item One"),
+                    _ => panic!("Wrong type"),
+                }
             }
+            _ => panic!("Expected Value::Table"),
         },
         _ => panic!("Expected Assignment"),
     }
@@ -124,10 +143,20 @@ fn test_table_execution_update() {
         initial_state: nas_engine::State::new(),
     };
     let output = nas_engine::execute(input);
-    assert!(output.error.is_none(), "Execution failed: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Execution failed: {:?}",
+        output.error
+    );
 
     let state = output.final_state.unwrap();
     let json = state.to_json();
-    let rows = json.get("npcs").unwrap().get("rows").unwrap().as_array().unwrap();
+    let rows = json
+        .get("npcs")
+        .unwrap()
+        .get("rows")
+        .unwrap()
+        .as_array()
+        .unwrap();
     assert_eq!(rows.len(), 2);
 }

@@ -1,5 +1,5 @@
-use nas_engine::parser::{NasParser, parse};
 use nas_engine::ast::Statement;
+use nas_engine::parser::{parse, NasParser};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -38,8 +38,7 @@ fn test_block_recovery_preserves_tail() {
     }
 
     match &stmts[1].value {
-        Statement::Assignment { .. } => {},
+        Statement::Assignment { .. } => {}
         _ => panic!("Expected assignment after block"),
     }
 }
-        

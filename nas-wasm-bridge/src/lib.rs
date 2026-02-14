@@ -1,12 +1,5 @@
+use nas_engine::{create_report, execute, reporting::state_to_jsonc, ExecutionInput, State, Value};
 use wasm_bindgen::prelude::*;
-use nas_engine::{
-    execute,
-    State,
-    Value,
-    ExecutionInput,
-    create_report,
-    reporting::state_to_jsonc
-};
 
 #[wasm_bindgen]
 pub fn execute_nas(script: &str, state_json: &str) -> String {
@@ -14,16 +7,16 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
     #[cfg(feature = "console_error_panic_hook")]
     console_error_panic_hook::set_once();
 
-    let initial_state_json: serde_json::Value = serde_json::from_str(state_json)
-        .unwrap_or_else(|_| serde_json::json!({}));
+    let initial_state_json: serde_json::Value =
+        serde_json::from_str(state_json).unwrap_or_else(|_| serde_json::json!({}));
     // Value wraps serde_json::Value, State wraps Value
     let initial_state = State(Value(initial_state_json));
-    
+
     let input = ExecutionInput {
         script: script.to_string(),
         initial_state,
     };
-    
+
     let output = execute(input);
 
     let report = create_report(&output, script);
@@ -72,26 +65,44 @@ a.c = "hello"
 "#;
         let initial_state = "{}";
         let result_json = execute_nas(script, initial_state);
-        
+
         let result_value: serde_json::Value = serde_json::from_str(&result_json).unwrap();
 
         // Check for absence of errors
-        assert!(result_value["error"].is_null(), "Execution should not produce an error. Got: {:?}", result_value["error"]);
-        assert!(result_value.get("serialization_error").is_none(), "Serialization should not fail.");
+        assert!(
+            result_value["error"].is_null(),
+            "Execution should not produce an error. Got: {:?}",
+            result_value["error"]
+        );
+        assert!(
+            result_value.get("serialization_error").is_none(),
+            "Serialization should not fail."
+        );
 
         // Check the raw final state
-        let final_state = result_value.get("final_state").expect("final_state should exist");
+        let final_state = result_value
+            .get("final_state")
+            .expect("final_state should exist");
         assert_eq!(final_state["a"]["b"].as_f64(), Some(10.0));
         assert_eq!(final_state["a"]["c"].as_str(), Some("hello"));
 
         // Check that a diff was produced
-        assert!(result_value["diff"].is_object(), "A diff object should be present.");
+        assert!(
+            result_value["diff"].is_object(),
+            "A diff object should be present."
+        );
 
         // Check that a formatted state string was produced
-        assert!(result_value["formatted_state"].is_string(), "A formatted_state string should be present.");
-        
+        assert!(
+            result_value["formatted_state"].is_string(),
+            "A formatted_state string should be present."
+        );
+
         // Check that a report string was produced
-        assert!(result_value["report"].is_string(), "A report string should be present.");
+        assert!(
+            result_value["report"].is_string(),
+            "A report string should be present."
+        );
     }
 
     #[test]
@@ -101,7 +112,7 @@ a.c = "hello"
         let initial_state1 = "{}";
         let result_json1 = execute_nas(script1, initial_state1);
         let result_value1: serde_json::Value = serde_json::from_str(&result_json1).unwrap();
-        
+
         assert!(result_value1["error"].is_null());
         let final_state1 = result_value1.get("final_state").unwrap();
         assert_eq!(final_state1["a"]["b"].as_f64(), Some(10.0));
@@ -140,16 +151,27 @@ user.name = "Echo"
         let result_json1 = execute_nas(script1, initial_state1);
         let result_value1: serde_json::Value = serde_json::from_str(&result_json1).unwrap();
 
-        assert!(result_value1["error"].is_null(), "Step 1 should not produce an error.");
-        let final_state1 = result_value1.get("final_state").expect("Step 1 should have a final_state.");
+        assert!(
+            result_value1["error"].is_null(),
+            "Step 1 should not produce an error."
+        );
+        let final_state1 = result_value1
+            .get("final_state")
+            .expect("Step 1 should have a final_state.");
 
         // Verify state and schema persistence
         assert_eq!(final_state1["user"]["name"].as_str(), Some("Echo"));
         // __nas__ is part of the root Value, not a separate peer.
         let user_obj = final_state1.get("user").unwrap();
-        assert!(user_obj.get("__nas__").is_none(), "Schema info should not be inside the user object directly.");
-        assert!(final_state1.get("__nas__").is_some(), "Schema information should be persisted at the root in '__nas__'.");
-        
+        assert!(
+            user_obj.get("__nas__").is_none(),
+            "Schema info should not be inside the user object directly."
+        );
+        assert!(
+            final_state1.get("__nas__").is_some(),
+            "Schema information should be persisted at the root in '__nas__'."
+        );
+
         // Prepare for Step 2
         let initial_state2 = final_state1.to_string();
         let script2 = "user.name = null"; // Attempt to violate the schema constraint
@@ -158,6 +180,9 @@ user.name = "Echo"
         let result_json2 = execute_nas(script2, &initial_state2);
         let result_value2: serde_json::Value = serde_json::from_str(&result_json2).unwrap();
 
-        assert!(result_value2["error"].is_object(), "Step 2 should produce a schema violation error.");
+        assert!(
+            result_value2["error"].is_object(),
+            "Step 2 should produce a schema violation error."
+        );
     }
 }

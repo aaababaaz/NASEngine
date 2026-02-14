@@ -5,7 +5,11 @@ use std::borrow::Cow;
 #[test]
 fn test_table_definition_strict_tokens() {
     let src = "t = @TABLE{a,b}: [1, 2]";
-    let tokens = lex(src).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(src)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("t")),
         Token::Assign,
@@ -22,7 +26,7 @@ fn test_table_definition_strict_tokens() {
         Token::Num("2".to_string()),
         Token::RBracket,
         Token::Newline,
-        Token::Eof
+        Token::Eof,
     ];
     assert_eq!(tokens, expected);
 }
@@ -30,13 +34,17 @@ fn test_table_definition_strict_tokens() {
 #[test]
 fn test_unicode_ident_strict() {
     let src = "角色 = 1";
-    let tokens = lex(src).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(src)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("角色")),
         Token::Assign,
         Token::Num("1".to_string()),
         Token::Newline,
-        Token::Eof
+        Token::Eof,
     ];
     assert_eq!(tokens, expected);
 }
@@ -44,7 +52,11 @@ fn test_unicode_ident_strict() {
 #[test]
 fn test_condition_strict() {
     let src = "a[x > 10] = null";
-    let tokens = lex(src).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(src)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("a")),
         Token::LBracket,
@@ -55,7 +67,7 @@ fn test_condition_strict() {
         Token::Assign,
         Token::Null,
         Token::Newline,
-        Token::Eof
+        Token::Eof,
     ];
     assert_eq!(tokens, expected);
 }
@@ -63,13 +75,17 @@ fn test_condition_strict() {
 #[test]
 fn test_logic_strict() {
     let src = "x AND y";
-    let tokens = lex(src).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(src)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("x")),
         Token::And,
         Token::Ident(Cow::Borrowed("y")),
         Token::Newline,
-        Token::Eof
+        Token::Eof,
     ];
     assert_eq!(tokens, expected);
 }
@@ -77,7 +93,11 @@ fn test_logic_strict() {
 #[test]
 fn test_complex_nesting_strict() {
     let src = "a:\n  b = 1\n  c:\n    d = 2";
-    let tokens = lex(src).unwrap().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    let tokens = lex(src)
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("a")),
         Token::Colon,
@@ -97,8 +117,7 @@ fn test_complex_nesting_strict() {
         Token::Newline,
         Token::Dedent(2),
         Token::Dedent(0),
-        Token::Eof
+        Token::Eof,
     ];
     assert_eq!(tokens, expected);
 }
-        

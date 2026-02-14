@@ -8,7 +8,11 @@ macro_rules! assert_lex {
     ($src:expr, $expected:expr) => {
         let tokens = lex($src).expect("Lexing failed");
         let token_types: Vec<_> = tokens.into_iter().map(|(t, _)| t).collect();
-        assert_eq!(token_types, $expected, "Token stream mismatch for input:\n{}", $src);
+        assert_eq!(
+            token_types, $expected,
+            "Token stream mismatch for input:\n{}",
+            $src
+        );
     };
 }
 
