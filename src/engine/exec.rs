@@ -1,0 +1,279 @@
+use crate::ast::{AssignOp, PathSegment, Spanned, Statement};
+use crate::error::{ConstraintViolation, Context, Evidence, NasError};
+use crate::parser::parse_recovery;
+use ariadne::Source;
+
+use super::diff::compute_diff;
+use super::ops::{exec_add_assign, exec_assign, exec_sub_assign};
+use super::path::{get_path_val, path_to_string, resolve_full_path, span_to_loc};
+use super::schema::{is_schema_def, is_security_violation, validate_const, validate_write};
+use super::table::execute_table_op;
+use super::util::{ast_value_to_json, fmt_val};
+use super::{ExecStep, ExecutionInput, ExecutionOutput, State, TraceEvent};
+
+pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
+    let mut state = input.initial_state.clone();
+    let mut trace = Vec::new();
+    let mut violations = Vec::new();
+
+    // Determine atomic mode from initial state
+    let atomic = is_atomic(&state);
+
+    let (ast_opt, parse_err) = parse_recovery(&input.script);
+
+    if let Some(e) = parse_err {
+        for v in e.violations {
+            trace.push(TraceEvent::Failure(v.clone()));
+            violations.push(v);
+        }
+        // If atomic, abort on parse errors
+        if atomic {
+            let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
+            return ExecutionOutput {
+                final_state: Some(state),
+                error: Some(NasError { violations }),
+                diff: Some(diff),
+                trace,
+            };
+        }
+    }
+
+    let ast = ast_opt.unwrap_or_default();
+
+    let source = Source::from(input.script.as_str());
+    let mut context_stack = Vec::new();
+
+    let exec_res = execute_block(
+        &mut state,
+        &ast,
+        &mut context_stack,
+        &source,
+        &input.script,
+        &mut trace,
+        &mut violations,
+        atomic,
+    );
+
+    let final_error = if violations.is_empty() {
+        None
+    } else {
+        Some(NasError { violations })
+    };
+    let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
+
+    match exec_res {
+        Ok(_) => ExecutionOutput {
+            final_state: Some(state),
+            error: final_error,
+            diff: Some(diff),
+            trace,
+        },
+        Err(_) => ExecutionOutput {
+            final_state: Some(state),
+            error: final_error,
+            diff: Some(diff),
+            trace,
+        },
+    }
+}
+
+fn is_atomic(state: &State) -> bool {
+    state
+        .0
+        .get("__nas__")
+        .and_then(|n| n.get("settings"))
+        .and_then(|s| s.get("transaction_atomic_mode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+fn execute_block<'a>(
+    state: &mut State,
+    statements: &[Spanned<Statement<'a>>],
+    context: &mut Vec<PathSegment<'a>>,
+    source: &Source<&str>,
+    script_str: &str,
+    trace: &mut Vec<TraceEvent>,
+    violations: &mut Vec<ConstraintViolation>,
+    atomic: bool,
+) -> Result<(), NasError> {
+    for stmt in statements {
+        if let Statement::ParseError(msg) = &stmt.value {
+            let context_str = path_to_string(context);
+
+            if msg.starts_with("POSSIBLE_EMPTY_BLOCK:") {
+                let code = msg.strip_prefix("POSSIBLE_EMPTY_BLOCK: ").unwrap_or("?");
+                trace.push(TraceEvent::Warning(
+                    format!("Empty block: {}", code),
+                    span_to_loc(stmt.span, source).line,
+                    context_str,
+                ));
+                continue;
+            }
+
+            let violation = ConstraintViolation {
+                expected: Evidence::Operation("Valid Statement (Assignment or Block)".to_string()),
+                found: Evidence::Token("Invalid Sequence".to_string()),
+                context: Context::Parsing(msg.clone()),
+                location: span_to_loc(stmt.span, source),
+                source_line: None,
+                current_context: Some(context_str),
+            };
+            trace.push(TraceEvent::Failure(violation.clone()));
+            violations.push(violation);
+            if atomic {
+                return Err(NasError {
+                    violations: violations.clone(),
+                });
+            }
+            continue;
+        }
+
+        let result = match &stmt.value {
+            Statement::Assignment {
+                path,
+                op,
+                value,
+                comment,
+            } => {
+                let full_path = resolve_full_path(context, &path.value);
+                let full_path_str = path_to_string(&full_path);
+                let current_context_str = path_to_string(context);
+                let json_val = ast_value_to_json(&value.value);
+                let old_val = fmt_val(get_path_val(state, &full_path));
+
+                if is_security_violation(&full_path) {
+                    Err(NasError::single(ConstraintViolation {
+                        expected: Evidence::Missing,
+                        found: Evidence::Path(full_path_str.clone()),
+                        context: Context::Security("Restricted Path".to_string()),
+                        location: span_to_loc(stmt.span, source),
+                        source_line: None,
+                        current_context: Some(current_context_str.clone()),
+                    }))
+                } else {
+                    let op_res = if let Some(cond_idx) = full_path
+                        .iter()
+                        .position(|s| matches!(s, PathSegment::Condition(_)))
+                    {
+                        execute_table_op(
+                            state,
+                            &full_path,
+                            cond_idx,
+                            op,
+                            &json_val,
+                            stmt.span,
+                            source,
+                            trace,
+                            current_context_str.clone(),
+                        )
+                    } else if is_schema_def(&full_path) {
+                        exec_assign(state, &full_path, json_val)
+                    } else {
+                        match op {
+                            AssignOp::Assign => {
+                                validate_write(state, &full_path, &json_val, stmt.span, source)
+                                    .and_then(|_| exec_assign(state, &full_path, json_val))
+                            }
+                            AssignOp::AddAssign => validate_const(state, &full_path, stmt.span, source)
+                                .and_then(|_| exec_add_assign(state, &full_path, json_val, stmt.span, source)),
+                            AssignOp::SubAssign => {
+                                validate_const(state, &full_path, stmt.span, source).and_then(|_| {
+                                    exec_sub_assign(state, &full_path, json_val, stmt.span, source)
+                                })
+                            }
+                        }
+                    };
+
+                    match op_res {
+                        Ok(_) => {
+                            let new_val = fmt_val(get_path_val(state, &full_path));
+                            let line = source
+                                .get_offset_line(stmt.span.start)
+                                .map(|(_, l, _)| l + 1)
+                                .unwrap_or(0);
+                            let code = script_str
+                                .get(stmt.span.start..stmt.span.end)
+                                .unwrap_or("?")
+                                .trim()
+                                .to_string();
+                            Ok(ExecStep {
+                                line,
+                                path: full_path_str,
+                                code,
+                                old_val,
+                                new_val,
+                                comment: comment.clone(),
+                            })
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            }
+            Statement::Block {
+                path,
+                statements: inner_stmts,
+                ..
+            } => {
+                let original_len = context.len();
+                context.extend(path.value.segments.iter().map(|s| s.value.clone()));
+
+                let res = execute_block(
+                    state,
+                    inner_stmts,
+                    context,
+                    source,
+                    script_str,
+                    trace,
+                    violations,
+                    atomic,
+                );
+                context.truncate(original_len);
+                match res {
+                    Ok(_) => Ok(ExecStep {
+                        line: 0,
+                        path: "".to_string(),
+                        code: "".to_string(),
+                        old_val: "".to_string(),
+                        new_val: "".to_string(),
+                        comment: None,
+                    }),
+                    Err(e) => Err(e),
+                }
+            }
+            Statement::Comment(_) => Ok(ExecStep {
+                line: 0,
+                path: "".to_string(),
+                code: "".to_string(),
+                old_val: "".to_string(),
+                new_val: "".to_string(),
+                comment: None,
+            }),
+            Statement::ParseError(_) => unreachable!(),
+        };
+
+        match result {
+            Ok(step) => {
+                if !step.code.is_empty() {
+                    trace.push(TraceEvent::Success(step));
+                }
+            }
+            Err(e) => {
+                for mut v in e.violations {
+                    if v.current_context.is_none() {
+                        v.current_context = Some(path_to_string(context));
+                    }
+                    trace.push(TraceEvent::Failure(v.clone()));
+                    violations.push(v);
+                }
+                if atomic {
+                    return Err(NasError {
+                        violations: violations.clone(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+

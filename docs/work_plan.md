@@ -49,4 +49,8 @@
 - Schema shape: canonical A (`__nas__.schema.users.age.__attr...`); engine also tolerates B (`__attr.fields.*`) as compatibility.
 - Missing column on matched conditional assign: dynamically create the column (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Condition paths: allow deep updates (e.g. `mem[key="k"].meta.confidence = 0.9`) and multiple `[...]` segments for nested tables; 0-match emits a trace warning and skips validation.
+
+## Next Up (Schema Completeness)
+- Add `required` missing warnings at block/script end (spec v1.4); decide scope: per context-block vs once at script end.
+- Implement recursive schema validation for object/array/table sub-structures (spec v1.4), aligned with LLM incremental writing workflow.
     
