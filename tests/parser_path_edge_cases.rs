@@ -72,7 +72,6 @@ fn test_e2e_exact_spacing_in_ident() {
     };
 
     let output = execute(input);
-    dbg!(&output);
     assert!(output.error.is_none(), "Execution failed: {:?}", output.error);
 
     let final_state = output.final_state.unwrap();

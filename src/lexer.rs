@@ -200,16 +200,10 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
-                    if *indent_stack.last().unwrap_or(&0) != indent {
-                         return Err(NasError::single(ConstraintViolation {
-                             expected: Evidence::Unknown,
-                             found: Evidence::Token("Indent".to_string()),
-                             context: Context::Parsing("Indentation".to_string()),
-                             location: Location { line: 0, column: 0, offset: span.start },
-                             source_line: Some("Inconsistent indentation".to_string()),
-                             current_context: None,
-                         }));
-                    }
+                    // Fuzzy Indentation: Do NOT error on mismatch.
+                    // If mismatch, we snapped to closest parent in emit_dedents.
+                    // We simply accept that state.
+
                     current_line_has_content = true;
                 }
                 result.push((Token::Comment(c), span));
@@ -225,16 +219,8 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
                     } else if indent < current_indent {
                         emit_dedents(&mut indent_stack, indent, span, &mut result);
                     }
-                    if *indent_stack.last().unwrap_or(&0) != indent {
-                         return Err(NasError::single(ConstraintViolation {
-                             expected: Evidence::Unknown,
-                             found: Evidence::Token("Indent".to_string()),
-                             context: Context::Parsing("Indentation".to_string()),
-                             location: Location { line: 0, column: 0, offset: span.start },
-                             source_line: Some("Inconsistent indentation".to_string()),
-                             current_context: None,
-                         }));
-                    }
+                    // Fuzzy Indentation: Do NOT error on mismatch.
+
                     current_line_has_content = true;
                 }
                 result.push((t, span));
@@ -259,4 +245,3 @@ pub fn lex<'a>(input: &'a str) -> Result<Vec<(Token<'a>, Span)>, NasError> {
 
     Ok(result)
 }
-    

@@ -31,6 +31,29 @@ b.c:
 d = 300
 "#;
 
+    // DEBUG START
+    use nas_engine::lexer::lex;
+    use nas_engine::parser::parse_recovery;
+    println!("--- DEBUG INFO START ---");
+    match lex(script) {
+        Ok(tokens) => {
+            println!("DEBUG: Lexer tokens count: {}", tokens.len());
+            for t in tokens { println!("{:?}", t); }
+        },
+        Err(e) => println!("DEBUG: Lexer error: {:?}", e),
+    }
+    let (stmts, _) = parse_recovery(script);
+    if let Some(s) = stmts {
+        println!("DEBUG: Parsed {} statements", s.len());
+        for (i, stmt) in s.iter().enumerate() {
+            println!("Stmt {}: {:?}", i, stmt.value);
+        }
+    } else {
+        println!("DEBUG: Parsed None statements");
+    }
+    println!("--- DEBUG INFO END ---");
+    // DEBUG END
+
     let input = ExecutionInput {
         script: script.to_string(),
         initial_state,
@@ -41,6 +64,7 @@ d = 300
     // Verify State
     if let Some(state) = &output.final_state {
         let json = state.to_json();
+        println!("DEBUG: Final state: {}", json);
         assert_eq!(json["a"], 200.0, "Root assignment a=200 failed");
         assert_eq!(json["d"], 300.0, "Root assignment d=300 failed");
         assert_eq!(json["b"]["c"]["s"]["o"], "gg", "Nested assignment o=\"gg\" failed");
@@ -57,7 +81,6 @@ d = 300
     assert!(warnings.len() >= 1, "Expected at least 1 warning for 'y:'");
     match warnings[0] {
         TraceEvent::Warning(msg, _, _) => assert!(msg.contains("Empty block"), "Warning message mismatch"),
-        _ => panic!("Expected warning"),    
+        _ => panic!("Expected warning"),
     }
 }
-    

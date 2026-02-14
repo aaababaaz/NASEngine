@@ -92,6 +92,7 @@ fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
     let mut trace = Vec::new();
     let mut violations = Vec::new();
 
+    // Determine atomic mode from initial state
     let atomic = is_atomic(&state);
 
     let (ast_opt, parse_err) = parse_recovery(&input.script);
@@ -101,6 +102,7 @@ fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
             trace.push(TraceEvent::Failure(v.clone()));
             violations.push(v);
         }
+        // If atomic, abort on parse errors
         if atomic {
              let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
              return ExecutionOutput { final_state: Some(state), error: Some(NasError { violations }), diff: Some(diff), trace };
@@ -314,6 +316,8 @@ fn execute_block<'a>(
     Ok(())
 }
 
+// ... helper functions ...
+
 fn is_table(val: Option<&JsonValue>) -> bool {
     val.and_then(|v| v.as_object())
        .and_then(|o| o.get("__type"))
@@ -321,6 +325,7 @@ fn is_table(val: Option<&JsonValue>) -> bool {
        == Some("table")
 }
 
+// ... execute_table_op ...
 fn execute_table_op(
     state: &mut State,
     full_path: &[PathSegment],
@@ -537,7 +542,10 @@ fn resolve_full_path<'a>(context: &[PathSegment<'a>], local_path: &Path<'a>) -> 
 fn is_security_violation(path: &[PathSegment]) -> bool {
     if let Some(first) = path.first() {
         if seg_str(first) == "__nas__" {
-            if path.len() < 2 || seg_str(&path[1]) != "schema" {
+            // Allow schema AND settings
+            if path.len() < 2 { return true; }
+            let second = seg_str(&path[1]);
+            if second != "schema" && second != "settings" {
                 return true;
             }
         }
@@ -958,4 +966,3 @@ fn span_to_loc(span: crate::ast::Span, source: &Source<&str>) -> Location {
     let (line, col) = source.get_offset_line(span.start).map(|(_, l, c)| (l + 1, c + 1)).unwrap_or((0, 0));
     Location { line, column: col, offset: span.start }
 }
-        
