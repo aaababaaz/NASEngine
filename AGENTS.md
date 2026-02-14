@@ -2,42 +2,51 @@
 
 ## Project Structure & Module Organization
 
-- `src/`: core NAS engine (lexer/parser/AST, execution engine, error reporting). `src/lib.rs` is the library entry; `src/main.rs` is a small demo CLI.
-- `tests/`: Rust integration tests (`tests/*.rs`) covering parsing, execution, schema rules, and report formatting.
-- `docs/`: design/spec references (see `docs/spec_v1.4.md` and `docs/architecture_v1.4.md`).
-- `nas-wasm-bridge/`: WebAssembly bindings (crate compiled via `wasm-bindgen`) for running the engine in JS.
-- `nas-runner/`: standalone JS bundling utilities (produces browser-friendly bundles in `nas-runner/dist/`).
-- `plan_iter13`, `plan_iter14`: historical spec snapshots.
+- `src/`: Rust library + demo CLI.
+  - Core language: `src/lexer.rs`, `src/parser.rs`, `src/ast.rs`, `src/token.rs`, `src/value.rs`.
+  - Execution engine: `src/engine/` (entry `src/engine/mod.rs`).
+  - Reporting/output: `src/reporting.rs`, `src/toon.rs`.
+  - Entrypoints: `src/lib.rs` (library), `src/main.rs` (demo CLI).
+- `tests/`: Rust integration tests (`tests/*.rs`) for lexer/parser/engine/schema/reporting (prefer adding regression tests here).
+- `docs/`: specs and working notes:
+  - `docs/spec_v1.4.md` (base spec), `docs/NAS_with_NoSQL.md` (table/conditions), `docs/TOON.md` (TOON format)
+  - `docs/patch_v1.5.md` (v1.5 deltas), `docs/work_plan.md` (current TODOs)
+- `nas-wasm-bridge/`: wasm-bindgen bridge for running the engine in JS.
+- `nas-runner/`: JS bundling utilities (outputs to `nas-runner/dist/`).
 
 ## Build, Test, and Development Commands
 
-- `cargo build` / `cargo build --release`: build debug/optimized binaries and library.
-- `cargo run`: run the demo CLI in `src/main.rs`.
-- `cargo test`: run all unit + integration tests.
-- `cargo test --test parser_tests`: run a single integration test target (maps to `tests/parser_tests.rs`).
-- `cargo fmt`: format Rust code (rustfmt defaults).
+- `cargo build` / `cargo build --release`: build library + binary.
+- `cargo run`: run the demo CLI (`src/main.rs`).
+- `cargo test`: run all tests.
+- `cargo test --test table_dynamic_nested_tests`: run a single integration test file.
+- `cargo fmt`: format (rustfmt).
 - `cargo clippy --all-targets --all-features -- -D warnings`: lint (recommended before PRs).
 
-WASM (optional):
-- `cd nas-wasm-bridge && wasm-pack build --target web`: regenerate `nas-wasm-bridge/pkg/`.
-- `node nas-runner/build.js`: bundle the wasm output into `nas-runner/dist/`.
+WASM (optional): `cd nas-wasm-bridge && wasm-pack build --target web`, then `node nas-runner/build.js`.
 
 ## Coding Style & Naming Conventions
 
-- Rust edition: 2021 (see `Cargo.toml`). Prefer idiomatic Rust, small modules, and explicit error types.
-- Naming: files/modules `snake_case.rs`, types `CamelCase`, functions `snake_case`.
-- Avoid editing generated artifacts (see below); keep public APIs documented and stable.
+- Rust edition: 2021. Prefer small modules, explicit error types, and minimal surface-area changes.
+- Naming: `snake_case.rs`, `snake_case()` functions, `CamelCase` types.
+- Avoid editing generated artifacts; keep public APIs stable (`execute`, `ExecutionOutput`, report formats).
 
 ## Testing Guidelines
 
-- Add regression tests under `tests/` when fixing bugs (name files by area, e.g. `parser_*`, `engine_*`, `reporting_*`).
-- Tests should assert both state results and error/report output when relevant.
+- Add regression tests under `tests/` when fixing bugs (name by area, e.g. `table_*`, `parser_*`, `report_*`).
+- Assert both final state (`State::to_json()`) and trace/error behavior when relevant (especially schema/validation).
 
 ## Commit & Pull Request Guidelines
 
-- Commit history is mixed (some `feat:`/`fix:` Conventional Commits, some `check*`/`checkpoint*`). For new work, prefer Conventional Commits with a short subject (English or Chinese is fine), e.g. `fix: handle 0-match table updates`.
-- PRs: describe intent, include a minimal NAS script example, link any relevant spec/doc (`docs/`), and note the commands you ran (at least `cargo test`).
+- Commit history is mixed; for new work prefer Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`).
+- PRs should include: intent, a minimal NAS script reproducer, which docs/spec sections it touches, and commands run (`cargo test`, optionally `cargo clippy`).
+
+## Security & Configuration Tips
+
+- `__nas__` is reserved: execution should only allow `__nas__.schema.*` and `__nas__.settings.*`.
+- `__attr` is schema-only; data paths containing `.__attr` must be rejected to keep state “pure”.
+- Useful knobs: `__nas__.settings.transaction_atomic_mode`, `__nas__.settings.report.format = "jsonc" | "toon"`, `__nas__.settings.table.warn_dynamic_column`.
 
 ## Generated Files & Artifacts
 
-- Do not hand-edit `target/`, `nas-runner/dist/`, or `nas-wasm-bridge/pkg/` outputs; regenerate them via the commands above.
+- Do not hand-edit `target/`, `nas-runner/dist/`, or `nas-wasm-bridge/pkg/`; regenerate via the commands above.
