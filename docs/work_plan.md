@@ -65,6 +65,13 @@
 - Check TOON output end-to-end (not just tests): `__nas__.settings.report.format = "toon"` and `compact` option; confirm CLI + wasm bridge behavior.
 - Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
 
+## TODO (Parser & Reporting UX)
+- Parser: support **multi-line** JSON-like values (object/array/table) with indentation + `//` inline comments inside values (treat `Newline`/`Comment` as trivia inside `{...}` / `[...]`), so LLM can naturally write:
+  - `Milestones.0 = { "Fact": "...", ... }` across multiple lines
+  - `"Polarity": "X" // comment` inside objects
+- Reporting: investigate why UI sometimes shows `=== Current State (Unavailable) ===` on parse errors; ensure engine/wasm always returns `final_state` + `formatted_state` even when `error` exists, and that runner/prompt template prefers last valid state when execution fails.
+- Tests: add regressions for (1) multiline object + comments parses, (2) `nas_report` still includes `=== Current State ===` when parsing fails, (3) schema `description` comment injection appears in JSONC output for nested paths.
+
 ## Runner Integration Testing (JS-Slash-Runner / NAS-WASM) [IN PROGRESS]
 
 ### Goal
