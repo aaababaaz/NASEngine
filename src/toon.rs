@@ -2,14 +2,23 @@
 //! Follows spec: https://github.com/toon-format/spec
 
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fmt::Write;
 
 pub struct ToonFormatter;
 
 impl ToonFormatter {
     pub fn format(val: &Value) -> String {
+        Self::format_with_options(val, None, false)
+    }
+
+    pub fn format_annotated(val: &Value, schema_root: Option<&Value>) -> String {
+        Self::format_with_options(val, schema_root, true)
+    }
+
+    fn format_with_options(val: &Value, schema_root: Option<&Value>, annotate: bool) -> String {
         let mut out = String::new();
-        format_recursive(&mut out, val, 0, None);
+        format_recursive(&mut out, val, schema_root, 0, None, annotate);
         // Ensure no trailing newline? TOON spec: "No trailing newline at the end of the document"
         if out.ends_with('\n') {
             out.pop();
@@ -18,7 +27,24 @@ impl ToonFormatter {
     }
 }
 
-fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&str>) {
+fn format_recursive(
+    out: &mut String,
+    val: &Value,
+    schema: Option<&Value>,
+    depth: usize,
+    key: Option<&str>,
+    annotate: bool,
+) {
+    let indent = "  ".repeat(depth);
+
+    if annotate {
+        if let Some(k) = key {
+            if k != "__nas__" {
+                write_schema_comments(out, schema, &indent);
+            }
+        }
+    }
+
     // Check for internal Table representation
     if let Some(obj) = val.as_object() {
         if obj.get("__type").and_then(|t| t.as_str()) == Some("table") {
@@ -26,8 +52,6 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
             return;
         }
     }
-
-    let indent = "  ".repeat(depth);
 
     match val {
         Value::Object(map) => {
@@ -39,7 +63,8 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                     if sub_k == "__nas__" {
                         continue;
                     } // Hide system internal state
-                    format_recursive(out, sub_v, depth + 1, Some(sub_k));
+                    let child_schema = schema_child(schema, sub_k);
+                    format_recursive(out, sub_v, child_schema, depth + 1, Some(sub_k), annotate);
                 }
             } else {
                 // Root object or inline anonymous? Root usually has no key.
@@ -47,11 +72,17 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                     if sub_k == "__nas__" {
                         continue;
                     }
-                    format_recursive(out, sub_v, depth, Some(sub_k));
+                    let child_schema = schema_child(schema, sub_k);
+                    format_recursive(out, sub_v, child_schema, depth, Some(sub_k), annotate);
                 }
             }
         }
         Value::Array(arr) => {
+            if let Some(fields) = tabular_fields_for_object_array(arr) {
+                format_object_array_tabular(out, arr, &fields, depth, key);
+                return;
+            }
+
             if let Some(k) = key {
                 write!(out, "{}{}[{}]:", indent, k, arr.len()).unwrap();
             } else {
@@ -83,12 +114,12 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                             if let Some((first_k, first_v)) = iter.next() {
                                 // Print first field inline: "key: val" or "key:"
                                 let mut temp = String::new();
-                                format_recursive(&mut temp, first_v, 0, Some(first_k));
+                                format_recursive(&mut temp, first_v, None, 0, Some(first_k), annotate);
                                 write!(out, "{}", temp).unwrap();
 
                                 // Print remaining fields indented
                                 for (k, v) in iter {
-                                    format_recursive(out, v, depth + 1, Some(k));
+                                    format_recursive(out, v, None, depth + 1, Some(k), annotate);
                                 }
                             } else {
                                 // Empty object "{}" inside list -> "-"
@@ -97,7 +128,7 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                         } else {
                             // Array or Table inside list
                             out.push('\n');
-                            format_recursive(out, item, depth + 2, None);
+                            format_recursive(out, item, None, depth + 2, None, annotate);
                         }
                     } else {
                         writeln!(out, "{}", format_prim(item)).unwrap();
@@ -114,6 +145,132 @@ fn format_recursive(out: &mut String, val: &Value, depth: usize, key: Option<&st
                 writeln!(out, "{}{}", indent, s).unwrap();
             }
         }
+    }
+}
+
+fn schema_child<'a>(schema: Option<&'a Value>, key: &str) -> Option<&'a Value> {
+    let schema = schema?;
+    schema.get(key).or_else(|| {
+        schema
+            .get("__attr")
+            .and_then(|a| a.get("fields"))
+            .and_then(|f| f.as_object())
+            .and_then(|fields| fields.get(key))
+    })
+}
+
+fn write_schema_comments(out: &mut String, schema: Option<&Value>, indent: &str) {
+    let Some(node) = schema else {
+        return;
+    };
+    let Some(attr) = node.get("__attr") else {
+        return;
+    };
+
+    let desc = attr
+        .get("description")
+        .and_then(|d| d.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let type_ = attr.get("type").and_then(|t| t.as_str());
+    let constraint = attr.get("constraint").and_then(|c| c.as_str());
+
+    let mut comments: Vec<String> = Vec::new();
+    if let Some(d) = desc {
+        comments.extend(d.lines().map(|l| l.to_string()));
+    }
+
+    let mut meta_parts = Vec::new();
+    if let Some(t) = type_ {
+        meta_parts.push(format!("type: {}", t));
+    }
+    if let Some(c) = constraint {
+        if !c.is_empty() {
+            meta_parts.push(format!("constraint: {}", c));
+        }
+    }
+
+    if !meta_parts.is_empty() {
+        comments.push(format!("| {}", meta_parts.join(", ")));
+    }
+
+    for c in comments {
+        writeln!(out, "{}// {}", indent, c).unwrap();
+    }
+}
+
+fn tabular_fields_for_object_array(arr: &[Value]) -> Option<Vec<String>> {
+    if arr.is_empty() {
+        return None;
+    }
+
+    let mut fields = Vec::new();
+    let mut seen = HashSet::new();
+    let mut intersection: Option<HashSet<String>> = None;
+
+    for item in arr {
+        let obj = item.as_object()?;
+        let keys: HashSet<String> = obj.keys().cloned().collect();
+        intersection = Some(match intersection.take() {
+            None => keys,
+            Some(prev) => prev.intersection(&keys).cloned().collect(),
+        });
+        for k in obj.keys() {
+            if seen.insert(k.to_string()) {
+                fields.push(k.to_string());
+            }
+        }
+    }
+
+    if fields.is_empty() {
+        return None;
+    }
+
+    // Avoid accidental "tabularization" for heterogeneous arrays-of-objects
+    // where no key is common across all rows (e.g. [{"a":1},{"b":2}]).
+    if intersection.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+        return None;
+    }
+
+    // Only tabularize if all present values are primitives.
+    for item in arr {
+        let obj = item.as_object().expect("checked above");
+        for f in &fields {
+            if let Some(v) = obj.get(f) {
+                if !is_primitive(v) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    Some(fields)
+}
+
+fn format_object_array_tabular(
+    out: &mut String,
+    arr: &[Value],
+    fields: &[String],
+    depth: usize,
+    key: Option<&str>,
+) {
+    let indent = "  ".repeat(depth);
+    let fields_str = fields.join(",");
+
+    if let Some(k) = key {
+        writeln!(out, "{}{}[{}]{{{}}}:", indent, k, arr.len(), fields_str).unwrap();
+    } else {
+        writeln!(out, "{}[{}]{{{}}}:", indent, arr.len(), fields_str).unwrap();
+    }
+
+    let row_indent = "  ".repeat(depth + 1);
+    for item in arr {
+        let obj = item.as_object().expect("checked by tabular_fields_for_object_array");
+        let vals: Vec<String> = fields
+            .iter()
+            .map(|f| format_prim(obj.get(f).unwrap_or(&Value::Null)))
+            .collect();
+        writeln!(out, "{}{}", row_indent, vals.join(",")).unwrap();
     }
 }
 

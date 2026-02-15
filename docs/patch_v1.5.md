@@ -16,11 +16,15 @@
   - `true`：当条件更新动态创建新列（如 `users[age>30].senior = true`）时，向 trace 写入 `Warning`（防 typo/列漂移）。
 - `__nas__.settings.report.format: "jsonc" | "toon"`（默认 `"jsonc"`）
 - `__nas__.settings.report.compact: bool`（默认 `false`）
+- `__nas__.settings.report.annotate: bool`（默认 `false`）
+  - `true`：当 `format="toon"` 时，TOON 输出会在每个键前注入 schema 注释（`__attr.description` 与 `type/constraint` 元信息），用于 LLM 读取与调试。
 
 ## 3) Table / 条件路径语义（TOON 借鉴）
 
-内部 Table 表示：
-`{"__type":"table","fields":[...],"rows":[...]}`，并在 `report.format="toon"` 时以 TOON tabular arrays 输出。
+内部 Table 表示（v1.5 方向）：
+- **主表示：JSON array-of-objects（NoSQL 风格）**：`users = [{"id":1,"name":"Alice"}, ...]`
+- 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows）。
+- 兼容：引擎仍接受旧的 `{"__type":"table","fields","rows"}` 输入，并在 table 条件操作与 `+=` row add 时迁移为 array-of-objects。
 
 条件路径（示例：`users[age>18].name = "Adult"`）补充规则：
 - **0 匹配不再静默**：当条件匹配 0 行时，向 trace 写入 `Warning`，语句视为 no-op。

@@ -14,10 +14,40 @@ use super::util::ast_value_to_json;
 use super::{State, TraceEvent};
 
 pub(super) fn is_table(val: Option<&JsonValue>) -> bool {
-    val.and_then(|v| v.as_object())
-        .and_then(|o| o.get("__type"))
-        .and_then(|t| t.as_str())
-        == Some("table")
+    match val {
+        Some(JsonValue::Array(arr)) => arr.iter().all(|v| v.is_object()),
+        Some(JsonValue::Object(obj)) => {
+            obj.get("__type").and_then(|t| t.as_str()) == Some("table")
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn legacy_table_to_array_of_objects(table_val: &JsonValue) -> Option<JsonValue> {
+    let obj = table_val.as_object()?;
+    if obj.get("__type").and_then(|t| t.as_str()) != Some("table") {
+        return None;
+    }
+    let fields = obj.get("fields")?.as_array()?;
+    let field_names: Vec<String> = fields
+        .iter()
+        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+        .collect();
+    let rows = obj.get("rows")?.as_array()?;
+
+    let mut out = Vec::new();
+    for row_val in rows {
+        let row = row_val.as_array()?;
+        let mut row_obj = serde_json::Map::new();
+        for (i, name) in field_names.iter().enumerate() {
+            let Some(cell) = row.get(i) else { continue };
+            if !cell.is_null() {
+                row_obj.insert(name.clone(), cell.clone());
+            }
+        }
+        out.push(JsonValue::Object(row_obj));
+    }
+    Some(JsonValue::Array(out))
 }
 
 fn warn_dynamic_column_enabled(state: &State) -> bool {
@@ -114,25 +144,11 @@ fn table_op_any_target(
         }));
     }
 
-    let fields_val = table_val.get("fields").and_then(|f| f.as_array()).ok_or_else(|| {
+    // Primary representation: array-of-objects (NoSQL style).
+    let rows = table_val.as_array().ok_or_else(|| {
         NasError::single(ConstraintViolation {
-            expected: Evidence::Missing,
-            found: Evidence::Missing,
-            context: Context::Execution("Table Malformed".to_string()),
-            location: span_to_loc(span, source),
-            source_line: None,
-            current_context: None,
-        })
-    })?;
-    let fields: Vec<String> = fields_val
-        .iter()
-        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-        .collect();
-
-    let rows = table_val.get("rows").and_then(|r| r.as_array()).ok_or_else(|| {
-        NasError::single(ConstraintViolation {
-            expected: Evidence::Missing,
-            found: Evidence::Missing,
+            expected: Evidence::Type(SchemaType::Array),
+            found: Evidence::Value(Value(table_val.clone())),
             context: Context::Execution("Table Malformed".to_string()),
             location: span_to_loc(span, source),
             source_line: None,
@@ -140,15 +156,24 @@ fn table_op_any_target(
         })
     })?;
 
-    let mut indices_to_process = Vec::new();
-    for (i, row_val) in rows.iter().enumerate() {
-        if let JsonValue::Array(row) = row_val {
-            if eval_condition(condition, row, &fields) {
-                indices_to_process.push(i);
-            }
+    let mut matched_rows: Vec<&serde_json::Map<String, JsonValue>> = Vec::new();
+    for row_val in rows {
+        let row = row_val.as_object().ok_or_else(|| {
+            NasError::single(ConstraintViolation {
+                expected: Evidence::Type(SchemaType::Object),
+                found: Evidence::Value(Value(row_val.clone())),
+                context: Context::Execution("Table Malformed".to_string()),
+                location: span_to_loc(span, source),
+                source_line: None,
+                current_context: None,
+            })
+        })?;
+        if eval_condition(condition, row) {
+            matched_rows.push(row);
         }
     }
-    if indices_to_process.is_empty() {
+
+    if matched_rows.is_empty() {
         return Ok(false);
     }
 
@@ -157,50 +182,15 @@ fn table_op_any_target(
     }
 
     let col_name = seg_str(&tail_path[0]);
-    let col_idx = fields.iter().position(|f| f == &col_name);
     let cell_path = &tail_path[1..];
-    let starts_with_condition = cell_path
-        .first()
-        .is_some_and(|s| matches!(s, PathSegment::Condition(_)));
+    let any_nested_condition = cell_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
 
-    if col_idx.is_none() {
-        if matches!(op, AssignOp::Assign) && !starts_with_condition {
-            return Ok(true);
-        }
-        if !matches!(op, AssignOp::Assign) {
-            return Ok(true);
-        }
-        return Ok(false);
-    }
-
-    if !cell_path.iter().any(|s| matches!(s, PathSegment::Condition(_))) {
+    if !any_nested_condition {
         return Ok(true);
     }
 
-    let col_idx = col_idx.unwrap();
-    for &i in &indices_to_process {
-        let row = rows.get(i).and_then(|r| r.as_array()).ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
-        if col_idx >= row.len() {
-            return Err(NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            }));
-        }
-
-        let cell = &row[col_idx];
+    for row in matched_rows {
+        let cell = row.get(&col_name).unwrap_or(&JsonValue::Null);
         if value_path_any_target(cell, cell_path, op, span, source)? {
             return Ok(true);
         }
@@ -310,7 +300,7 @@ fn apply_table_op_mut(
 ) -> Result<bool, NasError> {
     if !is_table(Some(table_val)) {
         return Err(NasError::single(ConstraintViolation {
-            expected: Evidence::Type(SchemaType::Object),
+            expected: Evidence::Type(SchemaType::Array),
             found: Evidence::Value(Value(table_val.clone())),
             context: Context::Execution("Not a Table".to_string()),
             location: span_to_loc(span, source),
@@ -319,28 +309,16 @@ fn apply_table_op_mut(
         }));
     }
 
-    let fields_val = table_val
-        .get("fields")
-        .and_then(|f| f.as_array())
-        .ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
-    let mut fields: Vec<String> = fields_val
-        .iter()
-        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-        .collect();
+    // Backward compatibility: migrate legacy {"__type":"table","fields","rows"} into array-of-objects.
+    if let Some(next) = legacy_table_to_array_of_objects(table_val) {
+        *table_val = next;
+    }
 
-    let rows_val = table_val.get("rows").and_then(|r| r.as_array()).ok_or_else(|| {
+    let table_snapshot = table_val.clone();
+    let rows = table_val.as_array_mut().ok_or_else(|| {
         NasError::single(ConstraintViolation {
-            expected: Evidence::Missing,
-            found: Evidence::Missing,
+            expected: Evidence::Type(SchemaType::Array),
+            found: Evidence::Value(Value(table_snapshot)),
             context: Context::Execution("Table Malformed".to_string()),
             location: span_to_loc(span, source),
             source_line: None,
@@ -349,11 +327,19 @@ fn apply_table_op_mut(
     })?;
 
     let mut indices_to_process = Vec::new();
-    for (i, row_val) in rows_val.iter().enumerate() {
-        if let JsonValue::Array(row) = row_val {
-            if eval_condition(condition, row, &fields) {
-                indices_to_process.push(i);
-            }
+    for (i, row_val) in rows.iter().enumerate() {
+        let row = row_val.as_object().ok_or_else(|| {
+            NasError::single(ConstraintViolation {
+                expected: Evidence::Type(SchemaType::Object),
+                found: Evidence::Value(Value(row_val.clone())),
+                context: Context::Execution("Table Malformed".to_string()),
+                location: span_to_loc(span, source),
+                source_line: None,
+                current_context: None,
+            })
+        })?;
+        if eval_condition(condition, row) {
+            indices_to_process.push(i);
         }
     }
 
@@ -363,19 +349,6 @@ fn apply_table_op_mut(
 
     if tail_path.is_empty() {
         if matches!(op, AssignOp::Assign) && rhs_val.is_null() {
-            let rows = table_val
-                .get_mut("rows")
-                .and_then(|r| r.as_array_mut())
-                .ok_or_else(|| {
-                    NasError::single(ConstraintViolation {
-                        expected: Evidence::Missing,
-                        found: Evidence::Missing,
-                        context: Context::Execution("Table Malformed".to_string()),
-                        location: span_to_loc(span, source),
-                        source_line: None,
-                        current_context: None,
-                    })
-                })?;
             for i in indices_to_process.into_iter().rev() {
                 rows.remove(i);
             }
@@ -392,141 +365,48 @@ fn apply_table_op_mut(
         }));
     }
 
-    let col_segment = &tail_path[0];
-    let col_name = seg_str(col_segment);
+    let col_name = seg_str(&tail_path[0]);
     let cell_path = &tail_path[1..];
-    let starts_with_condition = cell_path
-        .first()
-        .is_some_and(|s| matches!(s, PathSegment::Condition(_)));
+    let any_nested_condition = cell_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
 
-    let col_idx = match fields.iter().position(|f| f == &col_name) {
-        Some(i) => i,
-        None => {
-            if matches!(op, AssignOp::Assign) && !starts_with_condition {
-                // Dynamic column creation (extend all rows).
-                let new_idx = {
-                    let fields_json = table_val
-                        .get_mut("fields")
-                        .and_then(|f| f.as_array_mut())
-                        .ok_or_else(|| {
-                            NasError::single(ConstraintViolation {
-                                expected: Evidence::Missing,
-                                found: Evidence::Missing,
-                                context: Context::Execution("Table Malformed".to_string()),
-                                location: span_to_loc(span, source),
-                                source_line: None,
-                                current_context: None,
-                            })
-                        })?;
-                    let new_idx = fields_json.len();
-                    fields_json.push(JsonValue::String(col_name.clone()));
-                    new_idx
-                };
-                {
-                    let rows_json = table_val
-                        .get_mut("rows")
-                        .and_then(|r| r.as_array_mut())
-                        .ok_or_else(|| {
-                            NasError::single(ConstraintViolation {
-                                expected: Evidence::Missing,
-                                found: Evidence::Missing,
-                                context: Context::Execution("Table Malformed".to_string()),
-                                location: span_to_loc(span, source),
-                                source_line: None,
-                                current_context: None,
-                            })
-                        })?;
-                    for row_val in rows_json.iter_mut() {
-                        let row = row_val.as_array_mut().ok_or_else(|| {
-                            NasError::single(ConstraintViolation {
-                                expected: Evidence::Missing,
-                                found: Evidence::Missing,
-                                context: Context::Execution("Table Malformed".to_string()),
-                                location: span_to_loc(span, source),
-                                source_line: None,
-                                current_context: None,
-                            })
-                        })?;
-                        row.push(JsonValue::Null);
-                    }
-                }
-                fields.push(col_name.clone());
-
-                if warn_dynamic_column {
-                    let mut p = table_path_prefix.to_vec();
-                    p.push(PathSegment::Ident(Cow::Owned(col_name.clone())));
-                    trace.push(TraceEvent::Warning(
-                        format!("Dynamic column created: {}", format_path_with_conditions(&p)),
-                        span_to_loc(span, source).line,
-                        current_context.to_string(),
-                    ));
-                }
-
-                new_idx
-            } else if matches!(op, AssignOp::Assign) && starts_with_condition {
-                // A nested table operation on a missing column: treat as no-op for this table.
-                return Ok(false);
-            } else {
-                let valid_cols = fields.join(", ");
-                return Err(NasError::single(ConstraintViolation {
-                    expected: Evidence::Path(format!("Column one of: [{}]", valid_cols)),
-                    found: Evidence::Path(col_name),
-                    context: Context::Execution("Table Column Missing".to_string()),
-                    location: span_to_loc(span, source),
-                    source_line: None,
-                    current_context: None,
-                }));
-            }
+    if warn_dynamic_column && matches!(op, AssignOp::Assign) && !any_nested_condition {
+        let column_exists = rows.iter().any(|row_val| {
+            row_val
+                .as_object()
+                .map(|o| o.contains_key(&col_name))
+                .unwrap_or(false)
+        });
+        if !column_exists {
+            let mut p = table_path_prefix.to_vec();
+            p.push(PathSegment::Ident(Cow::Owned(col_name.clone())));
+            trace.push(TraceEvent::Warning(
+                format!("Dynamic column created: {}", format_path_with_conditions(&p)),
+                span_to_loc(span, source).line,
+                current_context.to_string(),
+            ));
         }
-    };
-
-    let rows = table_val
-        .get_mut("rows")
-        .and_then(|r| r.as_array_mut())
-        .ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
+    }
 
     if matches!(op, AssignOp::Assign) {
         for i in indices_to_process {
-            let row = rows.get_mut(i).and_then(|r| r.as_array_mut()).ok_or_else(|| {
-                NasError::single(ConstraintViolation {
-                    expected: Evidence::Missing,
-                    found: Evidence::Missing,
-                    context: Context::Execution("Table Malformed".to_string()),
-                    location: span_to_loc(span, source),
-                    source_line: None,
-                    current_context: None,
-                })
-            })?;
-            if col_idx >= row.len() {
-                return Err(NasError::single(ConstraintViolation {
-                    expected: Evidence::Missing,
-                    found: Evidence::Missing,
-                    context: Context::Execution("Table Malformed".to_string()),
-                    location: span_to_loc(span, source),
-                    source_line: None,
-                    current_context: None,
-                }));
-            }
+            let row_val = rows.get_mut(i).unwrap();
+            let row = row_val.as_object_mut().unwrap();
+            let existed = row.contains_key(&col_name);
 
             if cell_path.is_empty() {
-                row[col_idx] = rhs_val.clone();
+                if rhs_val.is_null() {
+                    row.remove(&col_name);
+                } else {
+                    row.insert(col_name.clone(), rhs_val.clone());
+                }
                 continue;
             }
 
-            let mut cell = row[col_idx].clone();
+            let mut cell = row.get(&col_name).cloned().unwrap_or(JsonValue::Null);
             let mut cell_prefix = Vec::from(table_path_prefix);
             cell_prefix.push(PathSegment::Condition(condition.clone()));
             cell_prefix.push(PathSegment::Ident(Cow::Owned(col_name.clone())));
-            apply_op_to_value(
+            let applied = apply_op_to_value(
                 warn_dynamic_column,
                 &mut cell,
                 &cell_prefix,
@@ -538,7 +418,15 @@ fn apply_table_op_mut(
                 trace,
                 current_context,
             )?;
-            row[col_idx] = cell;
+
+            // Avoid creating a new column when the nested op is effectively a no-op.
+            if applied || existed {
+                if cell.is_null() {
+                    row.remove(&col_name);
+                } else {
+                    row.insert(col_name.clone(), cell);
+                }
+            }
         }
         return Ok(true);
     }
@@ -547,28 +435,23 @@ fn apply_table_op_mut(
     // first, then applying them.
     let mut updates: Vec<(usize, JsonValue)> = Vec::new();
     for &i in &indices_to_process {
-        let row = rows.get(i).and_then(|r| r.as_array()).ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
-        let cell = row.get(col_idx).ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
+        let row = rows
+            .get(i)
+            .and_then(|r| r.as_object())
+            .ok_or_else(|| {
+                NasError::single(ConstraintViolation {
+                    expected: Evidence::Type(SchemaType::Object),
+                    found: Evidence::Missing,
+                    context: Context::Execution("Table Malformed".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                })
+            })?;
 
+        let cell = row.get(&col_name).unwrap_or(&JsonValue::Null);
         let mut new_cell = cell.clone();
+
         if cell_path.is_empty() {
             new_cell = match op {
                 AssignOp::Assign => unreachable!(),
@@ -675,27 +558,24 @@ fn apply_table_op_mut(
     }
 
     for (i, new_cell) in updates {
-        let row = rows.get_mut(i).and_then(|r| r.as_array_mut()).ok_or_else(|| {
-            NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            })
-        })?;
-        if col_idx >= row.len() {
-            return Err(NasError::single(ConstraintViolation {
-                expected: Evidence::Missing,
-                found: Evidence::Missing,
-                context: Context::Execution("Table Malformed".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            }));
+        let row = rows
+            .get_mut(i)
+            .and_then(|r| r.as_object_mut())
+            .ok_or_else(|| {
+                NasError::single(ConstraintViolation {
+                    expected: Evidence::Type(SchemaType::Object),
+                    found: Evidence::Missing,
+                    context: Context::Execution("Table Malformed".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                })
+            })?;
+        if new_cell.is_null() {
+            row.remove(&col_name);
+        } else {
+            row.insert(col_name.clone(), new_cell);
         }
-        row[col_idx] = new_cell;
     }
 
     Ok(true)
@@ -944,23 +824,15 @@ fn format_condition_expr_prec(expr: &ConditionExpr, parent_prec: u8) -> String {
     }
 }
 
-fn eval_condition(cond: &ConditionExpr, row: &[JsonValue], fields: &[String]) -> bool {
+fn eval_condition(cond: &ConditionExpr, row: &serde_json::Map<String, JsonValue>) -> bool {
     match cond {
         ConditionExpr::Comparison { field, op, value } => {
-            let field_name = field.to_string();
-            let idx = match fields.iter().position(|f| *f == field_name) {
-                Some(i) => i,
-                None => return false,
-            };
-            if idx >= row.len() {
-                return false;
-            }
-            let cell_val = &row[idx];
+            let cell_val = row.get(field.as_ref()).unwrap_or(&JsonValue::Null);
             let target_val = ast_value_to_json(&value.value);
             compare_values(cell_val, op, &target_val)
         }
-        ConditionExpr::And(l, r) => eval_condition(l, row, fields) && eval_condition(r, row, fields),
-        ConditionExpr::Or(l, r) => eval_condition(l, row, fields) || eval_condition(r, row, fields),
+        ConditionExpr::And(l, r) => eval_condition(l, row) && eval_condition(r, row),
+        ConditionExpr::Or(l, r) => eval_condition(l, row) || eval_condition(r, row),
     }
 }
 
@@ -998,4 +870,3 @@ fn compare_values(left: &JsonValue, op: &ComparisonOp, right: &JsonValue) -> boo
         _ => false,
     }
 }
-

@@ -18,29 +18,12 @@ users[age>30].senior = true
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
     let users = json.get("users").expect("users missing");
-    let fields = users
-        .get("fields")
-        .and_then(|f| f.as_array())
-        .expect("fields missing");
-    assert_eq!(
-        fields
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>(),
-        vec!["id", "age", "senior"]
-    );
-
-    let rows = users
-        .get("rows")
-        .and_then(|r| r.as_array())
-        .expect("rows missing");
+    let rows = users.as_array().expect("users should be an array");
     assert_eq!(rows.len(), 2);
-    let row0 = rows[0].as_array().expect("row0 not array");
-    let row1 = rows[1].as_array().expect("row1 not array");
-    assert_eq!(row0.len(), 3);
-    assert_eq!(row1.len(), 3);
-    assert!(row0[2].is_null(), "row0 senior should be null");
-    assert_eq!(row1[2], JsonValue::Bool(true));
+    let row0 = rows[0].as_object().expect("row0 not object");
+    let row1 = rows[1].as_object().expect("row1 not object");
+    assert!(row0.get("senior").is_none(), "row0 senior should be absent");
+    assert_eq!(row1.get("senior"), Some(&JsonValue::Bool(true)));
 }
 
 #[test]
@@ -83,12 +66,9 @@ mem[key="npc:guard"].meta.confidence = 0.9
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
     let mem = json.get("mem").expect("mem missing");
-    let rows = mem
-        .get("rows")
-        .and_then(|r| r.as_array())
-        .expect("rows missing");
-    let row0 = rows[0].as_array().expect("row0 not array");
-    let meta = row0[1].as_object().expect("meta not object");
+    let rows = mem.as_array().expect("mem should be an array");
+    let row0 = rows[0].as_object().expect("row0 not object");
+    let meta = row0.get("meta").and_then(|v| v.as_object()).expect("meta not object");
     assert_eq!(meta.get("source").and_then(|v| v.as_str()), Some("dm"));
     assert_eq!(
         meta.get("confidence").and_then(|v| v.as_f64()),
@@ -112,19 +92,13 @@ npcs[id=1].loot[item="Potion"].qty += 1
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
     let npcs = json.get("npcs").expect("npcs missing");
-    let rows = npcs
-        .get("rows")
-        .and_then(|r| r.as_array())
-        .expect("rows missing");
-    let row0 = rows[0].as_array().expect("row0 not array");
-    let loot = &row0[1];
-    let loot_rows = loot
-        .get("rows")
-        .and_then(|r| r.as_array())
-        .expect("loot rows missing");
-    let potion_row = loot_rows[0].as_array().expect("potion row not array");
-    assert_eq!(potion_row[0].as_str(), Some("Potion"));
-    assert_eq!(potion_row[1].as_f64(), Some(3.0));
+    let rows = npcs.as_array().expect("npcs should be an array");
+    let row0 = rows[0].as_object().expect("row0 not object");
+    let loot = row0.get("loot").expect("loot missing");
+    let loot_rows = loot.as_array().expect("loot should be an array");
+    let potion_row = loot_rows[0].as_object().expect("potion row not object");
+    assert_eq!(potion_row.get("item").and_then(|v| v.as_str()), Some("Potion"));
+    assert_eq!(potion_row.get("qty").and_then(|v| v.as_f64()), Some(3.0));
 }
 
 #[test]

@@ -102,15 +102,15 @@ fn test_strict_nested_table_execution() {
 
     let state = output.final_state.unwrap();
     let json = state.to_json();
-    let data = json.get("data").expect("data missing");
-    assert_eq!(data.get("__type").unwrap(), "table");
-    let rows = data.get("rows").unwrap().as_array().unwrap();
-    let row0 = rows[0].as_array().unwrap();
-    assert_eq!(row0[0], json!(1.0));
-    let inner = &row0[1];
-    assert_eq!(inner.get("__type").unwrap(), "table");
-    let inner_rows = inner.get("rows").unwrap().as_array().unwrap();
-    assert_eq!(inner_rows[0].as_array().unwrap()[0], json!(10.0));
+    let data = json.get("data").expect("data missing").as_array().unwrap();
+    assert_eq!(data.len(), 1);
+    let row0 = data[0].as_object().unwrap();
+    assert_eq!(row0.get("id").unwrap(), &json!(1.0));
+    let inner = row0.get("sub").unwrap().as_array().unwrap();
+    assert_eq!(
+        inner[0].as_object().unwrap().get("a").unwrap(),
+        &json!(10.0)
+    );
 }
 
 #[test]
@@ -148,10 +148,8 @@ fn test_strict_unicode_table_execution() {
     let output = execute(input);
     assert!(output.error.is_none());
     let json = output.final_state.unwrap().to_json();
-    let table = json.get("用户").unwrap();
-    let rows = table.get("rows").unwrap().as_array().unwrap();
-    let row0 = rows[0].as_array().unwrap();
-    assert_eq!(row0[1], json!("张三"));
+    let table = json.get("用户").unwrap().as_array().unwrap();
+    assert_eq!(table[0].as_object().unwrap().get("姓名").unwrap(), &json!("张三"));
 }
 
 #[test]

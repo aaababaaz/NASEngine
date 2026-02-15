@@ -7,6 +7,9 @@
   - WASM: `execute_nas(...)` JSON includes `engine: {...}`
   - Runner: writes `nas_engine` into both chat vars and message vars (use `nas_engine.build_id` to detect stale bundles).
 - WASM toolchain is pinned by version: `wasm-bindgen-cli` must match the crate (currently `0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
+- Table representation refactor is in progress:
+  - Engine state now prefers **array-of-objects** for tables (NoSQL style) instead of `{"__type":"table","fields","rows"}`.
+  - TOON output supports tabular rendering for array-of-objects; optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
 
 ## Specs & Patches (source of truth)
 - `docs/spec_v1.4.md`: base language spec (NAS core + schema).
@@ -84,6 +87,8 @@
   - Decide field order: prefer schema-defined order if available; else first-object insertion order; else stable lexical.
   - Handle missing fields / heterogenous rows: either fill `null` or fall back to expanded list form (choose + document).
 - Backward compatibility: accept existing `__type:"table"` states (from older runs) and project them to array-of-objects at the runner boundary (`nas_output` + stored `__nas_state__`), so LLM-facing state stays clean.
+- Verify `+=` row add semantics when the table is empty (field order may need schema-based order).
+- Update docs: `docs/NAS_with_NoSQL.md` currently documents legacy internal table JSON; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
 
 ## TODO (Parser & Reporting UX)
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:
@@ -91,6 +96,7 @@
   - Add a targeted parse error/help for the common mistake `foo = {\\n ...` (“multiline object literal not supported; use `foo:` block; avoid `//` inside `{}` because it comments out the closing brace”).
 - Reporting: ensure parse errors still show a usable “current state” (preferably the last valid state) rather than `=== Current State (Unavailable) ===`. If this regresses in JS, first confirm `nas_engine.build_id` matches the repo HEAD (stale `pkg/` or `dist/` is the common culprit).
 - Tests: add regressions for (1) multiline object produces helpful parse error + help, (2) `nas_report` still includes `=== Current State ===` when parsing fails, (3) schema `description` comment injection appears in JSONC output for nested paths.
+- Runner: ensure parse errors still emit `nas_error` with a useful `source_line`, and that the UI can display it without swallowing the last valid state.
 
 ## Runner Integration Testing (JS-Slash-Runner / NAS-WASM) [IN PROGRESS]
 

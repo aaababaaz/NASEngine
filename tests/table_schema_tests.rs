@@ -109,13 +109,8 @@ users += ["Bob", 15]
     );
     let state = output.final_state.unwrap();
     let json_val = state.to_json();
-    let rows = json_val
-        .get("users")
-        .unwrap()
-        .get("rows")
-        .unwrap()
-        .as_array()
-        .unwrap();
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1][1], json!(15.0));
+    let users = json_val.get("users").unwrap().as_array().unwrap();
+    assert_eq!(users.len(), 2);
+    let row = users[1].as_object().unwrap();
+    assert_eq!(row.get("age").unwrap(), &json!(15.0));
 }

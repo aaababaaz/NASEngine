@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use super::path::{delete_at_path, get_mut_path, get_path_val, set_create_path, span_to_loc};
 use super::schema::validate_write;
-use super::table::is_table;
+use super::table::{is_table, legacy_table_to_array_of_objects};
 use super::State;
 
 pub(super) fn exec_assign(state: &mut State, path: &[PathSegment], value: JsonValue) -> Result<(), NasError> {
@@ -33,75 +33,102 @@ pub(super) fn exec_add_assign(
     };
 
     if is_table_target {
-        if let JsonValue::Array(new_row) = &rhs {
-            let fields = {
-                let table_val = get_path_val(state, path).unwrap();
-                let fields_val = table_val
-                    .as_object()
-                    .unwrap()
-                    .get("fields")
-                    .and_then(|f| f.as_array())
-                    .ok_or_else(|| {
-                        NasError::single(ConstraintViolation {
-                            expected: Evidence::Missing,
-                            found: Evidence::Missing,
-                            context: Context::Execution("Table Malformed".to_string()),
-                            location: span_to_loc(span, source),
-                            source_line: None,
-                            current_context: None,
-                        })
-                    })?
-                    .clone();
-                fields_val
-                    .iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect::<Vec<String>>()
-            };
+        let table_val = get_path_val(state, path).unwrap();
 
-            // STRICT ROW WIDTH CHECK
-            if new_row.len() != fields.len() {
+        // Derive a stable field order for positional row adds from the first row's key order.
+        // (serde_json is built with `preserve_order`, so insertion order is stable.)
+        let field_order: Option<Vec<String>> = match table_val {
+            JsonValue::Array(arr) => arr
+                .iter()
+                .find_map(|v| v.as_object().map(|o| o.keys().cloned().collect())),
+            JsonValue::Object(obj) => obj
+                .get("fields")
+                .and_then(|f| f.as_array())
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                }),
+            _ => None,
+        };
+
+        let row_obj = match rhs {
+            JsonValue::Object(_) => rhs,
+            JsonValue::Array(new_row) => {
+                let fields = field_order.ok_or_else(|| {
+                    NasError::single(ConstraintViolation {
+                        expected: Evidence::Missing,
+                        found: Evidence::Missing,
+                        context: Context::Execution("Table Field Order Unknown".to_string()),
+                        location: span_to_loc(span, source),
+                        source_line: None,
+                        current_context: None,
+                    })
+                })?;
+
+                if new_row.len() != fields.len() {
+                    return Err(NasError::single(ConstraintViolation {
+                        expected: Evidence::Constraint(format!("Row width {}", fields.len())),
+                        found: Evidence::Value(Value(JsonValue::String(format!(
+                            "Row width {}",
+                            new_row.len()
+                        )))),
+                        context: Context::Execution("Table Row Width Mismatch".to_string()),
+                        location: span_to_loc(span, source),
+                        source_line: None,
+                        current_context: None,
+                    }));
+                }
+
+                let mut map = serde_json::Map::new();
+                for (i, field_name) in fields.iter().enumerate() {
+                    let cell_val = &new_row[i];
+                    if !cell_val.is_null() {
+                        map.insert(field_name.clone(), cell_val.clone());
+                    }
+                }
+                JsonValue::Object(map)
+            }
+            _ => {
                 return Err(NasError::single(ConstraintViolation {
-                    expected: Evidence::Constraint(format!("Row width {}", fields.len())),
-                    found: Evidence::Value(Value(JsonValue::String(format!(
-                        "Row width {}",
-                        new_row.len()
-                    )))),
-                    context: Context::Execution("Table Row Width Mismatch".to_string()),
+                    expected: Evidence::Type(SchemaType::Object),
+                    found: Evidence::Value(Value(rhs)),
+                    context: Context::Execution("Table Add Row".to_string()),
                     location: span_to_loc(span, source),
                     source_line: None,
                     current_context: None,
                 }));
             }
+        };
 
-            for (i, cell_val) in new_row.iter().enumerate() {
-                if i < fields.len() {
-                    let field_name = &fields[i];
-                    let mut field_path = path.to_vec();
-                    field_path.push(PathSegment::Ident(Cow::Owned(field_name.clone())));
-                    validate_write(state, &field_path, cell_val, span, source)?;
-                }
+        if let JsonValue::Object(map) = &row_obj {
+            for (k, cell_val) in map {
+                let mut field_path = path.to_vec();
+                field_path.push(PathSegment::Ident(Cow::Owned(k.clone())));
+                validate_write(state, &field_path, cell_val, span, source)?;
             }
-
-            let table_val_mut = get_mut_path(state, path).unwrap();
-            let rows = table_val_mut
-                .as_object_mut()
-                .unwrap()
-                .get_mut("rows")
-                .and_then(|r| r.as_array_mut())
-                .unwrap();
-            rows.push(rhs);
-
-            return Ok(());
-        } else {
-            return Err(NasError::single(ConstraintViolation {
-                expected: Evidence::Type(SchemaType::Array),
-                found: Evidence::Value(Value(rhs)),
-                context: Context::Execution("Table Add Row".to_string()),
-                location: span_to_loc(span, source),
-                source_line: None,
-                current_context: None,
-            }));
         }
+
+        let table_val_mut = get_mut_path(state, path).unwrap();
+        // Backward compatibility: migrate legacy {"__type":"table","fields","rows"} into array-of-objects.
+        if let Some(next) = legacy_table_to_array_of_objects(table_val_mut) {
+            *table_val_mut = next;
+        }
+
+        if let Some(arr) = table_val_mut.as_array_mut() {
+            arr.push(row_obj);
+            return Ok(());
+        }
+
+        return Err(NasError::single(ConstraintViolation {
+            expected: Evidence::Type(SchemaType::Array),
+            found: Evidence::Value(Value(table_val_mut.clone())),
+            context: Context::Execution("Table Malformed".to_string()),
+            location: span_to_loc(span, source),
+            source_line: None,
+            current_context: None,
+        }));
     }
 
     let target = get_mut_path(state, path).ok_or_else(|| {
@@ -208,4 +235,3 @@ pub(super) fn exec_sub_assign(
     }
     Ok(())
 }
-

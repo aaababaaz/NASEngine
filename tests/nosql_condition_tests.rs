@@ -127,16 +127,10 @@ fn test_execution_table_update_condition() {
 
     let final_state = out.final_state.unwrap();
     let json = final_state.to_json();
-    let rows = json
-        .get("users")
-        .unwrap()
-        .get("rows")
-        .unwrap()
-        .as_array()
-        .unwrap();
+    let rows = json.get("users").unwrap().as_array().unwrap();
 
-    assert_eq!(rows[0].as_array().unwrap()[1], json!("Adult"));
-    assert_eq!(rows[1].as_array().unwrap()[1], json!("Bob"));
+    assert_eq!(rows[0]["name"], json!("Adult"));
+    assert_eq!(rows[1]["name"], json!("Bob"));
 }
 
 #[test]
@@ -160,20 +154,14 @@ fn test_execution_complex_condition() {
 
     let final_state = out.final_state.unwrap();
     let json = final_state.to_json();
-    let rows = json
-        .get("users")
-        .unwrap()
-        .get("rows")
-        .unwrap()
-        .as_array()
-        .unwrap();
+    let rows = json.get("users").unwrap().as_array().unwrap();
 
     // Row 1: 20, active -> match -> id=999
-    assert_eq!(rows[0].as_array().unwrap()[0], json!(999.0));
+    assert_eq!(rows[0]["id"], json!(999.0));
     // Row 2: 25, inactive -> no match
-    assert_eq!(rows[1].as_array().unwrap()[0], json!(2.0));
+    assert_eq!(rows[1]["id"], json!(2.0));
     // Row 3: 15, active -> no match
-    assert_eq!(rows[2].as_array().unwrap()[0], json!(3.0));
+    assert_eq!(rows[2]["id"], json!(3.0));
 }
 
 #[test]
@@ -195,17 +183,11 @@ fn test_execution_table_delete_condition() {
 
     let final_state = out.final_state.unwrap();
     let json = final_state.to_json();
-    let rows = json
-        .get("users")
-        .unwrap()
-        .get("rows")
-        .unwrap()
-        .as_array()
-        .unwrap();
+    let rows = json.get("users").unwrap().as_array().unwrap();
 
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].as_array().unwrap()[0], json!(1.0));
-    assert_eq!(rows[1].as_array().unwrap()[0], json!(3.0));
+    assert_eq!(rows[0]["id"], json!(1.0));
+    assert_eq!(rows[1]["id"], json!(3.0));
 }
 
 #[test]
@@ -227,14 +209,8 @@ fn test_execution_table_increment_condition() {
 
     let final_state = out.final_state.unwrap();
     let json = final_state.to_json();
-    let rows = json
-        .get("items")
-        .unwrap()
-        .get("rows")
-        .unwrap()
-        .as_array()
-        .unwrap();
+    let rows = json.get("items").unwrap().as_array().unwrap();
 
-    assert_eq!(rows[0].as_array().unwrap()[1], json!(10.0));
-    assert_eq!(rows[1].as_array().unwrap()[1], json!(10.0));
+    assert_eq!(rows[0]["qty"], json!(10.0));
+    assert_eq!(rows[1]["qty"], json!(10.0));
 }

@@ -58,7 +58,7 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     }
 
     // Settings
-    let (compact_mode, output_format) = if let Some(state) = &output.final_state {
+    let (compact_mode, output_format, annotate_mode) = if let Some(state) = &output.final_state {
         let json = state.to_full_json();
         let settings = json.get("__nas__").and_then(|n| n.get("settings"));
         let report = settings.and_then(|s| s.get("report"));
@@ -71,9 +71,13 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
             .and_then(|f| f.as_str())
             .unwrap_or("jsonc")
             .to_string();
-        (compact, format)
+        let annotate = report
+            .and_then(|r| r.get("annotate"))
+            .and_then(|a| a.as_bool())
+            .unwrap_or(false);
+        (compact, format, annotate)
     } else {
-        (false, "jsonc".to_string())
+        (false, "jsonc".to_string(), false)
     };
 
     let config = Config::default()
@@ -103,7 +107,17 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     if let Some(state) = &output.final_state {
         writeln!(&mut buffer, "\n=== Current State ===").unwrap();
         if output_format == "toon" {
-            writeln!(&mut buffer, "{}", ToonFormatter::format(&state.to_json())).unwrap();
+            let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
+            if annotate_mode {
+                writeln!(
+                    &mut buffer,
+                    "{}",
+                    ToonFormatter::format_annotated(&state.to_json(), schema_root)
+                )
+                .unwrap();
+            } else {
+                writeln!(&mut buffer, "{}", ToonFormatter::format(&state.to_json())).unwrap();
+            }
         } else {
             // Default JSONC
             let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));

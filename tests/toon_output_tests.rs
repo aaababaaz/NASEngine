@@ -32,16 +32,12 @@ fn test_toon_formatter_nested() {
 
 #[test]
 fn test_toon_formatter_table() {
-    // Manually construct internal table structure
+    // Array-of-objects should be rendered as TOON tabular array
     let v = json!({
-        "npcs": {
-            "__type": "table",
-            "fields": ["id", "name"],
-            "rows": [
-                [1, "Guard"],
-                [2, "Bandit"]
-            ]
-        }
+        "npcs": [
+            {"id": 1, "name": "Guard"},
+            {"id": 2, "name": "Bandit"}
+        ]
     });
 
     let output = ToonFormatter::format(&v);

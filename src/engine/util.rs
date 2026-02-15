@@ -26,24 +26,21 @@ pub(super) fn ast_value_to_json(val: &crate::ast::Value) -> JsonValue {
             JsonValue::Object(map)
         }
         crate::ast::Value::Table { fields, rows } => {
-            let mut map = serde_json::Map::new();
-            map.insert("__type".to_string(), JsonValue::String("table".to_string()));
-            map.insert(
-                "fields".to_string(),
-                JsonValue::Array(fields.iter().map(|f| JsonValue::String(f.to_string())).collect()),
-            );
-            map.insert(
-                "rows".to_string(),
-                JsonValue::Array(
-                    rows.iter()
-                        .map(|row| {
-                            JsonValue::Array(row.iter().map(|v| ast_value_to_json(&v.value)).collect())
-                        })
-                        .collect(),
-                ),
-            );
-            JsonValue::Object(map)
+            // v1.5 direction: represent tables as JSON array-of-objects (NoSQL style),
+            // and only render as tabular arrays at output time (TOON / JSONC formatting).
+            let mut out_rows = Vec::new();
+            for row in rows {
+                let mut obj = serde_json::Map::new();
+                for (i, field) in fields.iter().enumerate() {
+                    let Some(cell) = row.get(i) else { continue };
+                    let cell_json = ast_value_to_json(&cell.value);
+                    if !cell_json.is_null() {
+                        obj.insert(field.to_string(), cell_json);
+                    }
+                }
+                out_rows.push(JsonValue::Object(obj));
+            }
+            JsonValue::Array(out_rows)
         }
     }
 }
-
