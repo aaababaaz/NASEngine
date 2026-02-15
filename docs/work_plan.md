@@ -23,7 +23,8 @@
 - `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`).
 
 ## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
-- Table internal representation uses `{"__type":"table","fields":[...],"rows":[...]}` and is formatted as TOON tabular arrays when `report.format = "toon"`.
+- **Current impl (legacy):** table internal representation uses `{"__type":"table","fields":[...],"rows":[...]}`.
+- **Target (v1.5 direction, LLM-friendly + stateless):** treat “table” as **JSON array-of-objects** (NoSQL style), and only render it as TOON tabular arrays on output.
 - Condition paths (e.g. `users[age>18].name = "Adult"`):
   - If **0 rows match**, emit a warning to the trace and treat the statement as a no-op (no validation errors).
   - If rows match, apply schema validation and execute updates/deletes. `+=`/`-=` on table cells follows NAS rules (number arithmetic; array push/remove).
@@ -73,6 +74,16 @@
 - Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
 - Check TOON output end-to-end (not just tests): `__nas__.settings.report.format = "toon"` and `compact` option; confirm CLI + wasm bridge behavior.
 - Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
+
+## TODO (Table Representation & TOON Tabular Arrays)
+- Fix the “table JSON” ergonomics issue: `{"__type":"table","fields","rows"}` leaks into `nas_output` and `__nas_state__`, but LLMs naturally expect:
+  - `npcs = [{"id": 1, "name": "Guard", "hp": 100}, ...]`
+- Align with `docs/design_v1.4.md` stateless philosophy: keep the state as plain JSON; avoid extra type-tags for data structures unless strictly necessary.
+- Implement TOON encoding for **array-of-objects → tabular form** (TOON §9.3):
+  - If an array is homogeneous objects with stable primitive fields, output `key[N]{f1,f2,...}:` + rows.
+  - Decide field order: prefer schema-defined order if available; else first-object insertion order; else stable lexical.
+  - Handle missing fields / heterogenous rows: either fill `null` or fall back to expanded list form (choose + document).
+- Backward compatibility: accept existing `__type:"table"` states (from older runs) and project them to array-of-objects at the runner boundary (`nas_output` + stored `__nas_state__`), so LLM-facing state stays clean.
 
 ## TODO (Parser & Reporting UX)
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:
