@@ -11,6 +11,7 @@ pub mod reporting;
 pub mod token;
 pub mod toon;
 pub mod value;
+pub mod version;
 
 // Re-export core items
 pub use engine::{

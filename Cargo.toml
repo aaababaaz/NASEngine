@@ -9,6 +9,7 @@ serde_json = { version = "1.0", features = ["preserve_order"] }
 chumsky = "1.0.0-alpha.7"
 thiserror = "1.0"
 ariadne = "0.4.0"
+wasm-bindgen = { version = "0.2.108", features = ["enable-interning", "serde", "serde-serialize", "serde_json"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

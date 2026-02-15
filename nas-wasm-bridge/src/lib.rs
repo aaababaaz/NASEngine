@@ -1,4 +1,6 @@
-use nas_engine::{create_report, execute, reporting::state_to_jsonc, ExecutionInput, State, Value};
+use nas_engine::{
+    create_report, execute, reporting::state_to_jsonc, version, ExecutionInput, State, Value,
+};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -41,6 +43,14 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
     });
 
     let result = serde_json::json!({
+        "engine": {
+            "name": version::ENGINE_NAME,
+            "version": version::ENGINE_VERSION,
+            "git_sha": version::GIT_SHA,
+            "git_describe": version::GIT_DESCRIBE,
+            "git_dirty": version::git_is_dirty(),
+            "build_id": version::BUILD_ID,
+        },
         "final_state": output.final_state.map(|s| s.to_full_json().clone()),
         "diff": serializable_diff,
         "error": output.error,
