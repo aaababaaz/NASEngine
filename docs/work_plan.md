@@ -1,5 +1,13 @@
 # NAS Engine Work Plan
 
+## Current Status (2026-02-15)
+- Runner automation works end-to-end: Node mock, headless Chromium iframe bootstrap, and CDP “live” driver (`cd nas-runner && npm run test:*`).
+- Engine build metadata is now available everywhere:
+  - Rust: `nas_engine::version::*` (`ENGINE_VERSION`, `GIT_SHA`, `BUILD_ID`, …)
+  - WASM: `execute_nas(...)` JSON includes `engine: {...}`
+  - Runner: writes `nas_engine` into both chat vars and message vars (use `nas_engine.build_id` to detect stale bundles).
+- WASM toolchain is pinned by version: `wasm-bindgen-cli` must match the crate (currently `0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
+
 ## Specs & Patches (source of truth)
 - `docs/spec_v1.4.md`: base language spec (NAS core + schema).
 - `docs/NAS_with_NoSQL.md`: Table / conditional path semantics + examples (may contain v1.5 deltas).
@@ -48,6 +56,7 @@
 ## Phase 4: Optimization & Refinement [IN PROGRESS]
 - [x] Clean up of legacy tests and warnings (Lifetime warnings).
 - [x] Condition 0-match warning behavior (LLM-facing trace signal).
+- [x] Embed engine build metadata (git/version) and surface it to JS runner as `nas_engine`.
 - [ ] Optimization for large table queries (indexing).
 - [ ] Refinement of error messages.
 
@@ -69,7 +78,7 @@
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:
   - Document the canonical pattern for complex structures: use blocks (`path:` + indented `field = ...`) rather than multi-line `{...}` / `[...]`.
   - Add a targeted parse error/help for the common mistake `foo = {\\n ...` (“multiline object literal not supported; use `foo:` block; avoid `//` inside `{}` because it comments out the closing brace”).
-- Reporting: investigate why UI sometimes shows `=== Current State (Unavailable) ===` on parse errors; ensure engine/wasm always returns `final_state` + `formatted_state` even when `error` exists, and that runner/prompt template prefers last valid state when execution fails.
+- Reporting: ensure parse errors still show a usable “current state” (preferably the last valid state) rather than `=== Current State (Unavailable) ===`. If this regresses in JS, first confirm `nas_engine.build_id` matches the repo HEAD (stale `pkg/` or `dist/` is the common culprit).
 - Tests: add regressions for (1) multiline object produces helpful parse error + help, (2) `nas_report` still includes `=== Current State ===` when parsing fails, (3) schema `description` comment injection appears in JSONC output for nested paths.
 
 ## Runner Integration Testing (JS-Slash-Runner / NAS-WASM) [IN PROGRESS]
@@ -86,7 +95,7 @@
 ### Implemented So Far
 - **Node “contract” harness (fast smoke test):**
   - `nas-runner/node_tests/mock_js_slash_runner_env.mjs`: minimal mocks for `eventOn`, `tavern_events`, `getChatMessages`, `updateVariablesWith`, lorebook APIs, `toastr`, `atob`, and ESM loading for the bundle.
-  - `nas-runner/node_tests/nas_runner_integration.test.mjs`: asserts `MESSAGE_RECEIVED` writes `__nas_state__` and chat vars (`nas_output`, `nas_error`, etc).
+  - `nas-runner/node_tests/nas_runner_integration.test.mjs`: asserts `MESSAGE_RECEIVED` writes `__nas_state__`, chat vars (`nas_output`, `nas_error`, etc), and `nas_engine.build_id`.
 - **Headless Chromium iframe harness (closer to real JS-Slash-Runner):**
   - `nas-runner/browser_tests/nas_runner_iframe_integration.test.mjs`: creates a real `<iframe srcdoc=...>` that runs:
     - `JS-Slash-Runner/src/iframe/parent_jquery.js`
@@ -94,9 +103,14 @@
     - then loads `nas-runner/dist/nas_runner.bundle.js` as `<script type="module">`
   - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events.MESSAGE_RECEIVED` and asserts the variable writes.
   - Note: this test expects a local JS-Slash-Runner checkout at `../JS-Slash-Runner` (it is ignored by this repo); if missing, the test is skipped.
+- **CDP “live browser” driver (E2E in real SillyTavern UI):**
+  - `nas-runner/dev_tools/live_test_driver.mjs`: attaches to a running SillyTavern tab and inserts a message, then asserts `__nas_state__` + `nas_engine` writes via `TavernHelper`.
 
 ### Commands
-- Build bundle (if `nas-runner/dist/` is missing): `node nas-runner/build.js`
+- Rebuild WASM `pkg/` (no `wasm-pack` required):
+  - `cargo build -p nas-wasm-bridge --target wasm32-unknown-unknown --release`
+  - `wasm-bindgen --target web --out-dir nas-wasm-bridge/pkg --out-name nas_wasm_bridge target/wasm32-unknown-unknown/release/nas_wasm_bridge.wasm`
+- Build runner bundle: `cd nas-runner && node build.js`
 - Node tests: `cd nas-runner && npm run test:node`
 - Browser tests: `cd nas-runner && npm run test:browser` (needs Chromium; override via `CHROMIUM_PATH=/path/to/chromium`)
 - Dev listener + static bundle server (for “live browser” workflow): `cd nas-runner && npm run dev:runner`
