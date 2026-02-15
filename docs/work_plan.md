@@ -91,7 +91,9 @@
   - Decide field order: prefer schema-defined order if available; else first-object insertion order; else stable lexical.
   - Handle missing fields / heterogenous rows: either fill `null` or fall back to expanded list form (choose + document).
 - Backward compatibility: accept existing `__type:"table"` states (from older runs) and project them to array-of-objects at the runner boundary (`nas_output` + stored `__nas_state__`), so LLM-facing state stays clean.
-- Verify `+=` row add semantics when the table is empty (field order may need schema-based order).
+- `+=` row add semantics when the table is empty:
+  - Positional `+= [v1,v2,...]` requires an explicit field order source (e.g. schema B `__attr.fields.*` or `__attr.fields_order`).
+  - Otherwise prefer object row adds: `users += {"name":"Bob","age":15}`.
 - Update docs: `docs/NAS_with_NoSQL.md` currently documents legacy internal table JSON; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
 
 ## TODO (Parser & Reporting UX)

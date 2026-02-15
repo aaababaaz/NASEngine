@@ -114,3 +114,35 @@ users += ["Bob", 15]
     let row = users[1].as_object().unwrap();
     assert_eq!(row.get("age").unwrap(), &json!(15.0));
 }
+
+#[test]
+fn test_table_row_add_success_empty_table_uses_schema_field_order() {
+    let script = r#"
+__nas__.schema.users.__attr:
+  type = "table"
+  fields:
+    name.__attr.type = "string"
+    age.__attr.type = "number"
+
+users = @TABLE{name, age}: []
+users += ["Bob", 15]
+    "#;
+
+    let output = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: State::new(),
+    });
+
+    assert!(
+        output.error.is_none(),
+        "Execution failed: {:?}",
+        output.error
+    );
+    let state = output.final_state.unwrap();
+    let json_val = state.to_json();
+    let users = json_val.get("users").unwrap().as_array().unwrap();
+    assert_eq!(users.len(), 1);
+    let row = users[0].as_object().unwrap();
+    assert_eq!(row.get("name").unwrap(), &json!("Bob"));
+    assert_eq!(row.get("age").unwrap(), &json!(15.0));
+}

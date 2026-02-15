@@ -6,7 +6,7 @@ use serde_json::Value as JsonValue;
 use std::borrow::Cow;
 
 use super::path::{delete_at_path, get_mut_path, get_path_val, set_create_path, span_to_loc};
-use super::schema::validate_write;
+use super::schema::{get_schema_node, validate_write};
 use super::table::{is_table, legacy_table_to_array_of_objects};
 use super::State;
 
@@ -54,12 +54,29 @@ pub(super) fn exec_add_assign(
     if is_table_target {
         let table_val = get_path_val(state, path).unwrap();
 
-        // Derive a stable field order for positional row adds from the first row's key order.
-        // (serde_json is built with `preserve_order`, so insertion order is stable.)
+        // Derive a stable field order for positional row adds (`+= [v1,v2,...]`).
+        // Priority:
+        // 1) schema-defined order (A: direct children; B: __attr.fields.*; optional __attr.fields_order)
+        // 2) existing rows' key encounter order (stable with `preserve_order`)
         let field_order: Option<Vec<String>> = match table_val {
-            JsonValue::Array(arr) => arr
-                .iter()
-                .find_map(|v| v.as_object().map(|o| o.keys().cloned().collect())),
+            JsonValue::Array(arr) => {
+                let schema_fields = schema_table_field_order(state, path);
+                if schema_fields.is_some() {
+                    schema_fields
+                } else {
+                    let mut fields = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for row in arr {
+                        let Some(obj) = row.as_object() else { continue };
+                        for k in obj.keys() {
+                            if seen.insert(k.clone()) {
+                                fields.push(k.clone());
+                            }
+                        }
+                    }
+                    if fields.is_empty() { None } else { Some(fields) }
+                }
+            }
             JsonValue::Object(obj) => obj
                 .get("fields")
                 .and_then(|f| f.as_array())
@@ -196,6 +213,37 @@ pub(super) fn exec_add_assign(
         }
     }
     Ok(())
+}
+
+fn schema_table_field_order(state: &State, path: &[PathSegment]) -> Option<Vec<String>> {
+    let node = get_schema_node(state, path)?;
+
+    if let Some(arr) = node
+        .get("__attr")
+        .and_then(|a| a.get("fields_order"))
+        .and_then(|v| v.as_array())
+    {
+        let fields: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+        if !fields.is_empty() {
+            return Some(fields);
+        }
+    }
+
+    if let Some(fields_obj) = node
+        .get("__attr")
+        .and_then(|a| a.get("fields"))
+        .and_then(|f| f.as_object())
+    {
+        let fields: Vec<String> = fields_obj.keys().cloned().collect();
+        if !fields.is_empty() {
+            return Some(fields);
+        }
+    }
+
+    None
 }
 
 pub(super) fn exec_sub_assign(
