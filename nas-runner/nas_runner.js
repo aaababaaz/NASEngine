@@ -30,9 +30,9 @@
     const getLastValidNasState = async (start_message_id) => {
         // [Logic Fix] Handle undefined start_message_id for rollback context
         if (start_message_id === undefined || start_message_id === null) {
-            const chat = getChatMessages({ include_swipes: false });
-            if (!chat || chat.length === 0) return {};
-            start_message_id = chat.length - 1;
+            const last = getChatMessages(-1, { include_swipes: false }).at(-1);
+            if (!last) return {};
+            start_message_id = last.message_id;
         }
 
         for (let i = start_message_id; i >= 0; i--) {
@@ -98,13 +98,19 @@
         await initializeNasState();
 
         // Identify the anchor message (the last one in current chat)
-        const chat = getChatMessages({ include_swipes: false });
-        const lastMsgIndex = chat.length - 1;
+        const last = getChatMessages(-1, { include_swipes: false }).at(-1);
+        const lastMsgIndex = last?.message_id ?? -1;
 
-        console.log(`[NAS-Runner] Generation Started. Rolling back context to state of msg #${lastMsgIndex}`);
+        // If the last message is an assistant message, Generation Started is usually a swipe/regeneration
+        // that will overwrite that message. In that case, roll back to the state *before* this message.
+        const rollbackAnchor = last?.role === 'assistant' ? lastMsgIndex - 1 : lastMsgIndex;
+
+        console.log(
+            `[NAS-Runner] Generation Started. Rolling back context to state of msg #${rollbackAnchor} (last=${lastMsgIndex}, role=${last?.role ?? 'unknown'})`
+        );
 
         // Rollback state to that message
-        const cleanState = await getLastValidNasState(lastMsgIndex);
+        const cleanState = await getLastValidNasState(rollbackAnchor);
 
         // Update Chat Variables to reset context for the LLM
         await updateVariablesWith(vars => {
@@ -125,6 +131,43 @@
         console.log('[NAS-Runner] Chat variables rolled back (Volatiles preserved).');
     };
 
+    const extractNasScripts = (message) => {
+        if (typeof message !== 'string' || message.length === 0) return [];
+
+        const updateVarRegex = /<UpdateVariable\b[^>]*>([\s\S]*?)<\/UpdateVariable>/gi;
+        const nasRegex = /```nas\s+([\s\S]+?)\s*```/gi;
+
+        // Preferred: only execute ```nas fences inside <UpdateVariable> blocks.
+        // This allows models to "draft" NAS in other parts (e.g., thinking) without triggering execution.
+        const updateVarBlocks = [];
+        let updateMatch;
+        while ((updateMatch = updateVarRegex.exec(message)) !== null) {
+            updateVarBlocks.push(updateMatch[1]);
+        }
+
+        const scripts = [];
+        if (updateVarBlocks.length > 0) {
+            for (const block of updateVarBlocks) {
+                nasRegex.lastIndex = 0;
+                let match;
+                while ((match = nasRegex.exec(block)) !== null) {
+                    scripts.push(match[1]);
+                }
+            }
+            return scripts;
+        }
+
+        // Fallback: when there is no <UpdateVariable> wrapper, only execute the LAST ```nas fence.
+        // This reduces accidental execution when earlier fences are used for drafts/analysis.
+        let last = null;
+        let match;
+        const allFences = new RegExp(nasRegex.source, nasRegex.flags);
+        while ((match = allFences.exec(message)) !== null) {
+            last = match[1];
+        }
+        return last ? [last] : [];
+    };
+
     // --- 5. Message Handling Logic ---
     const handleNasInMessage = async (message_id) => {
         if (!execute_nas) return;
@@ -132,28 +175,21 @@
         const chat_message = getChatMessages(message_id, { include_swipes: false }).at(-1);
         if (!chat_message) return;
 
-        // [Fix] Clear volatile variables for the current run start
-        // This ensures that when a new script runs, we don't see old errors.
-        await updateVariablesWith(existingChatVars => {
-            const newChatVars = existingChatVars || {};
-            let changed = false;
-            if (newChatVars.nas_error) { newChatVars.nas_error = null; changed = true; }
-            if (newChatVars.nas_delta_output) { newChatVars.nas_delta_output = null; changed = true; }
-            if (newChatVars.nas_report) { newChatVars.nas_report = null; changed = true; }
-            return changed ? newChatVars : null;
-        }, { type: 'chat' });
-
-        // [Fix] More permissive regex
-        const nasRegex = /```nas\s+([\s\S]+?)\s*```/gi;
-        const scripts = [];
-        let match;
-        while ((match = nasRegex.exec(chat_message.message)) !== null) {
-            scripts.push(match[1]);
-        }
+        const scripts = extractNasScripts(chat_message.message);
 
         const lastState = await getLastValidNasState(message_id - 1);
 
         if (scripts.length > 0) {
+            // [Fix] Clear volatile variables for the current run start.
+            // This ensures that when a new script runs, we don't see old errors.
+            await updateVariablesWith(existingChatVars => {
+                const newChatVars = existingChatVars || {};
+                newChatVars.nas_error = null;
+                newChatVars.nas_delta_output = null;
+                newChatVars.nas_report = null;
+                return newChatVars;
+            }, { type: 'chat' });
+
             const fullScript = scripts.join('\n\n');
             console.log('[NAS-Runner] Detected NAS script in message_id:', message_id);
 
@@ -214,7 +250,7 @@
                 }
             } catch (e) {
                 console.error('[NAS-Runner] Critical error during WASM execution:', e);
-                toastr.error('A critical error occurred in the NAS WASM module.', 'NAS Runner Error');
+                    toastr.error('A critical error occurred in the NAS WASM module.', 'NAS Runner Error');
             }
         } else {
             // [Fix] Propagate state forward if no script
@@ -231,7 +267,12 @@
         }
     };
 
-    eventOn(tavern_events.MESSAGE_RECEIVED, handleNasInMessage);
+    // JS-Slash-Runner emits MESSAGE_SENT for user-role inserts, MESSAGE_RECEIVED for assistant-role inserts.
+    // Register all relevant message events so NAS works regardless of role and supports edits/swipes.
+    if (tavern_events.MESSAGE_SENT) eventOn(tavern_events.MESSAGE_SENT, handleNasInMessage);
+    if (tavern_events.MESSAGE_RECEIVED) eventOn(tavern_events.MESSAGE_RECEIVED, handleNasInMessage);
+    if (tavern_events.MESSAGE_SWIPED) eventOn(tavern_events.MESSAGE_SWIPED, handleNasInMessage);
+    if (tavern_events.MESSAGE_EDITED) eventOn(tavern_events.MESSAGE_EDITED, handleNasInMessage);
     // [Fix] Hook generation start for rollback
     eventOn(tavern_events.GENERATION_STARTED, onGenerationStarted);
 

@@ -1,0 +1,16 @@
+{
+  "name": "nas-runner",
+  "private": true,
+  "devDependencies": {
+    "puppeteer-core": "^24.25.0",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1"
+  },
+  "scripts": {
+    "dev:runner": "node dev_tools/run_dev.mjs",
+    "dev:emit-reload": "node dev_tools/emit_reload.mjs",
+    "test:node": "node --test node_tests/*.test.mjs",
+    "test:browser": "node --test browser_tests/*.test.mjs",
+    "test:live": "node dev_tools/live_test_driver.mjs"
+  }
+}

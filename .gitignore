@@ -6,3 +6,5 @@ Cargo.lock
 
 /nas-runner/dist
 /nas-runner/wasm_base64.txt
+/nas-runner/node_modules/
+/JS-Slash-Runner

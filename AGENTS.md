@@ -23,7 +23,10 @@
 - `cargo fmt`: format (rustfmt).
 - `cargo clippy --all-targets --all-features -- -D warnings`: lint (recommended before PRs).
 
-WASM (optional): `cd nas-wasm-bridge && wasm-pack build --target web`, then `node nas-runner/build.js`.
+WASM/Runner (optional):
+- `cd nas-wasm-bridge && wasm-pack build --target web`: rebuild wasm bindings.
+- `cd nas-runner && node build.js`: rebuild `dist/nas_runner.bundle.js`.
+- `cd nas-runner && npm run test:node` / `npm run test:browser`: runner integration tests (Node mock / headless Chromium iframe).
 
 ## Coding Style & Naming Conventions
 
@@ -45,7 +48,7 @@ WASM (optional): `cd nas-wasm-bridge && wasm-pack build --target web`, then `nod
 
 - `__nas__` is reserved: execution should only allow `__nas__.schema.*` and `__nas__.settings.*`.
 - `__attr` is schema-only; data paths containing `.__attr` must be rejected to keep state “pure”.
-- Useful knobs: `__nas__.settings.transaction_atomic_mode`, `__nas__.settings.report.format = "jsonc" | "toon"`, `__nas__.settings.table.warn_dynamic_column`.
+- Useful knobs: `__nas__.settings.transaction_atomic_mode`, `__nas__.settings.report.format`, `__nas__.settings.table.warn_dynamic_column`.
 
 ## Generated Files & Artifacts
 

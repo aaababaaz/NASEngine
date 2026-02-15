@@ -64,4 +64,57 @@
 - Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
 - Check TOON output end-to-end (not just tests): `__nas__.settings.report.format = "toon"` and `compact` option; confirm CLI + wasm bridge behavior.
 - Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
+
+## Runner Integration Testing (JS-Slash-Runner / NAS-WASM) [IN PROGRESS]
+
+### Goal
+- Validate `nas-runner/dist/nas_runner.bundle.js` in an environment that matches JS-Slash-Runner’s **script iframe** bootstrap path (especially `predefine.js` binding + event wiring), and assert that message/chat variables are updated correctly (e.g. `__nas_state__` JSON written to message vars).
+
+### Event + Parsing Contract (runner-side)
+- JS-Slash-Runner emits **different events by role**: user inserts typically trigger `MESSAGE_SENT`, assistant inserts trigger `MESSAGE_RECEIVED`. NAS runner must handle both (plus `MESSAGE_SWIPED` / `MESSAGE_EDITED`).
+- NAS script extraction:
+  - Preferred: execute all ```nas fences **inside** `<UpdateVariable>...</UpdateVariable>` blocks.
+  - Fallback: if no `<UpdateVariable>` exists, execute **only the last** ```nas fence (avoid “draft/thinking” earlier fences).
+
+### Implemented So Far
+- **Node “contract” harness (fast smoke test):**
+  - `nas-runner/node_tests/mock_js_slash_runner_env.mjs`: minimal mocks for `eventOn`, `tavern_events`, `getChatMessages`, `updateVariablesWith`, lorebook APIs, `toastr`, `atob`, and ESM loading for the bundle.
+  - `nas-runner/node_tests/nas_runner_integration.test.mjs`: asserts `MESSAGE_RECEIVED` writes `__nas_state__` and chat vars (`nas_output`, `nas_error`, etc).
+- **Headless Chromium iframe harness (closer to real JS-Slash-Runner):**
+  - `nas-runner/browser_tests/nas_runner_iframe_integration.test.mjs`: creates a real `<iframe srcdoc=...>` that runs:
+    - `JS-Slash-Runner/src/iframe/parent_jquery.js`
+    - `JS-Slash-Runner/src/iframe/predefine.js`
+    - then loads `nas-runner/dist/nas_runner.bundle.js` as `<script type="module">`
+  - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events.MESSAGE_RECEIVED` and asserts the variable writes.
+  - Note: this test expects a local JS-Slash-Runner checkout at `../JS-Slash-Runner` (it is ignored by this repo); if missing, the test is skipped.
+
+### Commands
+- Build bundle (if `nas-runner/dist/` is missing): `node nas-runner/build.js`
+- Node tests: `cd nas-runner && npm run test:node`
+- Browser tests: `cd nas-runner && npm run test:browser` (needs Chromium; override via `CHROMIUM_PATH=/path/to/chromium`)
+- Dev listener + static bundle server (for “live browser” workflow): `cd nas-runner && npm run dev:runner`
+  - By default also watches sources and re-runs `build.js` (set `NAS_DEV_NO_REBUILD=1` to disable).
+- Live browser E2E (attach to an already-open SillyTavern tab via CDP): `cd nas-runner && NAS_LIVE_ROLE=assistant npm run test:live`
+
+### Remote Debug (CDP) Setup
+- You must launch the browser with a remote debug port, then open SillyTavern in **that** browser profile:
+  - Linux (Chromium): `chromium --remote-debugging-port=9222 --user-data-dir=/tmp/nas-cdp --no-first-run --no-default-browser-check`
+  - macOS (Chrome): `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9222 --user-data-dir=/tmp/nas-cdp`
+  - Windows (Chrome, PowerShell): `chrome.exe --remote-debugging-port=9222 --user-data-dir=%TEMP%\\nas-cdp`
+- Verify CDP is up: open `http://127.0.0.1:9222/json/version` in a normal browser.
+- Useful `test:live` env vars:
+  - `NAS_CDP_URL` (default `http://127.0.0.1:9222`), `NAS_PAGE_URL_INCLUDES` (filter tab by URL substring)
+  - `NAS_LIVE_TIMEOUT_MS` (increase for slow reloads), `NAS_EMIT_RELOAD=1` (ask listener server to reload iframes), `NAS_CLEANUP=0` (keep inserted message)
+
+### Known Gaps / TODO
+- Expand browser test coverage:
+  - `[NAS_InitVar]` lorebook schema initialization + merge (`nasSchemas`) path.
+  - Multi-message history + rollback (`GENERATION_STARTED` handler) behavior.
+  - Verify expected variable naming conventions (`__nas_state__` vs other aliases) against intended JS-Slash-Runner UX.
+- Decide “source of truth” for integration tests:
+  - Keep Node harness as quick regression smoke test.
+  - Treat Chromium iframe harness as the compatibility test for JS-Slash-Runner semantics.
+ - Optional “live browser” testing approach:
+   - Use JS-Slash-Runner “实时监听” (`socket.io`) to reload script iframes on bundle change.
+   - Attach an external test driver (via Chrome DevTools protocol) to a running SillyTavern tab to create messages and assert variable writes.
     
