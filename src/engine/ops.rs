@@ -19,6 +19,25 @@ pub(super) fn exec_assign(state: &mut State, path: &[PathSegment], value: JsonVa
     Ok(())
 }
 
+pub(super) fn exec_assign_schema(
+    state: &mut State,
+    path: &[PathSegment],
+    value: JsonValue,
+) -> Result<(), NasError> {
+    // Schema is stored under `__nas__.schema` as an object tree. Array template indices like
+    // `.0` / `[0]` are represented as string keys ("0"), not JSON arrays.
+    let mut normalized = Vec::with_capacity(path.len());
+    for seg in path {
+        match seg {
+            PathSegment::Index(i) => {
+                normalized.push(PathSegment::Ident(Cow::Owned(i.to_string())));
+            }
+            _ => normalized.push(seg.clone()),
+        }
+    }
+    exec_assign(state, &normalized, value)
+}
+
 pub(super) fn exec_add_assign(
     state: &mut State,
     path: &[PathSegment],

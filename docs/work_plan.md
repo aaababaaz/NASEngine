@@ -10,6 +10,10 @@
 - Table representation refactor is in progress:
   - Engine state now prefers **array-of-objects** for tables (NoSQL style) instead of `{"__type":"table","fields","rows"}`.
   - TOON output supports tabular rendering for array-of-objects; optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
+- Schema completeness progress:
+  - Recursive schema validation is implemented for object/array/table sub-structures (spec v1.4 alignment).
+  - Missing `required` fields emit trace warnings at block end and script end (no hard error).
+  - Schema writes treat `.0` / `[0]` as string keys in the schema tree (not JSON arrays), so `[0]` templates work reliably.
 
 ## Specs & Patches (source of truth)
 - `docs/spec_v1.4.md`: base language spec (NAS core + schema).
@@ -26,8 +30,8 @@
 - `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`).
 
 ## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
-- **Current impl (legacy):** table internal representation uses `{"__type":"table","fields":[...],"rows":[...]}`.
-- **Target (v1.5 direction, LLM-friendly + stateless):** treat “table” as **JSON array-of-objects** (NoSQL style), and only render it as TOON tabular arrays on output.
+- **Primary (v1.5 direction, LLM-friendly + stateless):** treat “table” as **JSON array-of-objects** (NoSQL style), and only render it as TOON tabular arrays on output.
+- **Backward compatibility:** legacy `{"__type":"table","fields":[...],"rows":[...]}` may exist in old states; migrate/project it at boundaries so LLM-facing state stays clean.
 - Condition paths (e.g. `users[age>18].name = "Adult"`):
   - If **0 rows match**, emit a warning to the trace and treat the statement as a no-op (no validation errors).
   - If rows match, apply schema validation and execute updates/deletes. `+=`/`-=` on table cells follows NAS rules (number arithmetic; array push/remove).
@@ -69,9 +73,9 @@
 - Missing column on matched conditional assign: dynamically create the column (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Condition paths: allow deep updates (e.g. `mem[key="k"].meta.confidence = 0.9`) and multiple `[...]` segments for nested tables; 0-match emits a trace warning and skips validation.
 
-## Next Up (Schema Completeness)
-- Add `required` missing warnings at block/script end (spec v1.4); decide scope: per context-block vs once at script end.
-- Implement recursive schema validation for object/array/table sub-structures (spec v1.4), aligned with LLM incremental writing workflow.
+## Schema Completeness (spec v1.4 alignment) [COMPLETED]
+- [x] Recursive schema validation for object/array/table sub-structures.
+- [x] `required` missing warnings at block end and script end (trace warnings, not hard errors).
 
 ## TODO (Docs & Validation)
 - Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
@@ -93,10 +97,15 @@
 ## TODO (Parser & Reporting UX)
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:
   - Document the canonical pattern for complex structures: use blocks (`path:` + indented `field = ...`) rather than multi-line `{...}` / `[...]`.
-  - Add a targeted parse error/help for the common mistake `foo = {\\n ...` (“multiline object literal not supported; use `foo:` block; avoid `//` inside `{}` because it comments out the closing brace”).
-- Reporting: ensure parse errors still show a usable “current state” (preferably the last valid state) rather than `=== Current State (Unavailable) ===`. If this regresses in JS, first confirm `nas_engine.build_id` matches the repo HEAD (stale `pkg/` or `dist/` is the common culprit).
-- Tests: add regressions for (1) multiline object produces helpful parse error + help, (2) `nas_report` still includes `=== Current State ===` when parsing fails, (3) schema `description` comment injection appears in JSONC output for nested paths.
-- Runner: ensure parse errors still emit `nas_error` with a useful `source_line`, and that the UI can display it without swallowing the last valid state.
+  - [x] Add a targeted parse error/help for the common mistake `foo = {\\n ...` (hint to use blocks; warns that `//` inside literals is unsupported).
+- Reporting:
+  - [x] Parse errors still show a usable “current state” (last valid state) rather than `=== Current State (Unavailable) ===` (regression test added).
+- Tests:
+  - [x] Multiline literal produces helpful parse error + hint.
+  - [x] Report includes `=== Current State ===` even when parsing fails.
+  - [ ] JSONC schema `description` injection for deeper nested paths (expand coverage as needed).
+- Runner:
+  - [x] Parse errors include `nas_error.violations[*].source_line` (useful for UI/debug).
 
 ## Runner Integration Testing (JS-Slash-Runner / NAS-WASM) [IN PROGRESS]
 

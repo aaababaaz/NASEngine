@@ -58,6 +58,12 @@ pub fn parse_recovery<'a>(
                     .get_offset_line(span.start)
                     .map(|(_, l, c)| (l, c))
                     .unwrap_or((0, 0));
+
+                let source_line = input
+                    .lines()
+                    .nth(line_idx)
+                    .map(|l| l.trim_end_matches('\r').to_string());
+
                 let expected_desc = e
                     .expected()
                     .map(|p| format!("{:?}", p))
@@ -68,16 +74,33 @@ pub fn parse_recovery<'a>(
                     .map(|t: &Token<'a>| t.to_string())
                     .unwrap_or_else(|| "EndOfInput".to_string());
 
+                // Friendly diagnostics for common LLM mistakes:
+                // - Multi-line `{...}` / `[...]` / `@TABLE{...}: [...]` literals (newlines are hard statement separators)
+                // - `//` comments inside literals (the parser only supports statement-level comments)
+                let expected_close_delim =
+                    expected_desc.contains("RBrace") || expected_desc.contains("RBracket");
+                let parsing_msg = match e.found() {
+                    Some(Token::Newline) if expected_close_delim => {
+                        "Multiline value literal is not supported; `\\n` ends the statement. Use blocks (`path:` + indented assignments) instead of multi-line `{...}` / `[...]` / `@TABLE...`."
+                            .to_string()
+                    }
+                    Some(Token::Comment(_)) if expected_close_delim => {
+                        "Comments inside value literals are not supported. Move `// ...` outside `{...}` / `[...]` / `@TABLE...`, or use block syntax."
+                            .to_string()
+                    }
+                    _ => "Statement".to_string(),
+                };
+
                 ConstraintViolation {
                     expected: Evidence::Token(expected_desc),
                     found: Evidence::Token(found_desc),
-                    context: Context::Parsing("Statement".to_string()),
+                    context: Context::Parsing(parsing_msg),
                     location: Location {
                         line: line_idx + 1,
                         column: col_idx + 1,
                         offset: span.start,
                     },
-                    source_line: None,
+                    source_line,
                     current_context: None,
                 }
             })
@@ -228,8 +251,24 @@ where
                         .last()
                         .map(|t| matches!(t, Token::Colon))
                         .unwrap_or(false);
+                    let last_non_comment = tokens
+                        .iter()
+                        .rev()
+                        .find(|t| !matches!(t, Token::Comment(_)));
+                    let has_open = tokens
+                        .iter()
+                        .any(|t| matches!(t, Token::LBrace | Token::LBracket));
+                    let has_close = tokens
+                        .iter()
+                        .any(|t| matches!(t, Token::RBrace | Token::RBracket));
+                    let is_possible_multiline_literal = has_open
+                        && !has_close
+                        && matches!(last_non_comment, Some(Token::LBrace | Token::LBracket));
+
                     let msg = if is_key_colon {
                         format!("POSSIBLE_EMPTY_BLOCK: {}", text)
+                    } else if is_possible_multiline_literal {
+                        format!("POSSIBLE_MULTILINE_LITERAL: {}", text)
                     } else {
                         format!("Unrecognized syntax: `{}`.", text)
                     };

@@ -87,11 +87,12 @@ npcs = @TABLE{id, loot}: [1, @TABLE{item,qty}: ["Potion",2;];]
 - 写入时对 object/array 进行**递归子结构**校验（schema 定义的子节点）
 - 块结束对 `required` 缺失进行**warning**（不阻断）
 
-当前引擎实现偏“路径点校验”（只校验写入的那个 path 节点的 required/type/const），不会在脚本末尾扫描全状态来提示 “required 缺失”，也不会递归校验对象内部字段。
+v1.5 当前实现选择的是 **“渐进写入 + 块/脚本结束 warning”**：
+- 写入时：对 object/array/table 的**已出现子节点**做递归校验（type/const/required(null) 等），不强制一次写齐所有 required 子字段（更贴合 LLM 增量补全）。
+- 块结束与脚本结束：根据 schema 扫描该 scope 下的 required 节点，缺失则向 trace 写入 `Warning`（不阻断）。
 
-需要明确最符合 LLM 工作流的策略：
-- **严格递归**：一次赋值 object 就必须完整满足 schema（适合强一致，但可能阻碍 DM/PL 并行渐进写入）
-- **渐进写入 + 末尾 warning**：写入时只做局部校验；脚本/块结束才提示 required 缺失（更贴合“慢慢补全变量表”）
+备注：
+- table 的 required 检查以“列”为单位聚合（按缺失行数提示），避免逐行刷屏；更深层的 row 内 required（object cell）目前不做块结束扫描（需要逐行遍历，后续可按性能再补）。
 
 ## 5) v1.5 叙事一致性补充（LLM / DM 使用视角）
 

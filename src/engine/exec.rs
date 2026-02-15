@@ -2,11 +2,14 @@ use crate::ast::{AssignOp, PathSegment, Spanned, Statement};
 use crate::error::{ConstraintViolation, Context, Evidence, NasError};
 use crate::parser::parse_recovery;
 use ariadne::Source;
+use std::collections::HashSet;
 
 use super::diff::compute_diff;
-use super::ops::{exec_add_assign, exec_assign, exec_sub_assign};
+use super::ops::{exec_add_assign, exec_assign, exec_assign_schema, exec_sub_assign};
 use super::path::{get_path_val, path_to_string, resolve_full_path, span_to_loc};
-use super::schema::{is_schema_def, is_security_violation, validate_const, validate_write};
+use super::schema::{
+    is_schema_def, is_security_violation, validate_const, validate_write, warn_missing_required,
+};
 use super::table::execute_table_op;
 use super::util::{ast_value_to_json, fmt_val};
 use super::{ExecStep, ExecutionInput, ExecutionOutput, State, TraceEvent};
@@ -15,6 +18,7 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
     let mut state = input.initial_state.clone();
     let mut trace = Vec::new();
     let mut violations = Vec::new();
+    let mut required_warned: HashSet<String> = HashSet::new();
 
     // Determine atomic mode from initial state
     let atomic = is_atomic(&state);
@@ -51,8 +55,23 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
         &input.script,
         &mut trace,
         &mut violations,
+        &mut required_warned,
         atomic,
     );
+
+    // Root "block end": warn about missing required fields once per path.
+    // Only run when execution reaches the end of the script (atomic mode can stop early).
+    if exec_res.is_ok() {
+        let script_last_line = input.script.lines().count().max(1);
+        warn_missing_required(
+            &state,
+            &[],
+            script_last_line,
+            &mut trace,
+            &mut required_warned,
+            "".to_string(),
+        );
+    }
 
     let final_error = if violations.is_empty() {
         None
@@ -95,19 +114,50 @@ fn execute_block<'a>(
     script_str: &str,
     trace: &mut Vec<TraceEvent>,
     violations: &mut Vec<ConstraintViolation>,
+    required_warned: &mut HashSet<String>,
     atomic: bool,
 ) -> Result<(), NasError> {
     for stmt in statements {
         if let Statement::ParseError(msg) = &stmt.value {
             let context_str = path_to_string(context);
+            let loc = span_to_loc(stmt.span, source);
+            let source_line = script_str
+                .lines()
+                .nth(loc.line.saturating_sub(1))
+                .map(|l| l.trim_end_matches('\r').to_string());
 
             if msg.starts_with("POSSIBLE_EMPTY_BLOCK:") {
                 let code = msg.strip_prefix("POSSIBLE_EMPTY_BLOCK: ").unwrap_or("?");
                 trace.push(TraceEvent::Warning(
                     format!("Empty block: {}", code),
-                    span_to_loc(stmt.span, source).line,
+                    loc.line,
                     context_str,
                 ));
+                continue;
+            }
+
+            if msg.starts_with("POSSIBLE_MULTILINE_LITERAL:") {
+                let code = msg
+                    .strip_prefix("POSSIBLE_MULTILINE_LITERAL: ")
+                    .unwrap_or("?");
+                let violation = ConstraintViolation {
+                    expected: Evidence::Operation("Single-line value or block syntax".to_string()),
+                    found: Evidence::Token("Multiline literal".to_string()),
+                    context: Context::Parsing(format!(
+                        "Multiline value literal is not supported; `\\n` ends the statement. Use blocks (`path:` + indented assignments) instead of multi-line `{{...}}` / `[...]` / `@TABLE...`. Note: `//` inside literals is not supported—move comments outside. Offending line: `{}`.",
+                        code
+                    )),
+                    location: loc,
+                    source_line,
+                    current_context: Some(context_str),
+                };
+                trace.push(TraceEvent::Failure(violation.clone()));
+                violations.push(violation);
+                if atomic {
+                    return Err(NasError {
+                        violations: violations.clone(),
+                    });
+                }
                 continue;
             }
 
@@ -115,8 +165,8 @@ fn execute_block<'a>(
                 expected: Evidence::Operation("Valid Statement (Assignment or Block)".to_string()),
                 found: Evidence::Token("Invalid Sequence".to_string()),
                 context: Context::Parsing(msg.clone()),
-                location: span_to_loc(stmt.span, source),
-                source_line: None,
+                location: loc,
+                source_line,
                 current_context: Some(context_str),
             };
             trace.push(TraceEvent::Failure(violation.clone()));
@@ -168,7 +218,7 @@ fn execute_block<'a>(
                             current_context_str.clone(),
                         )
                     } else if is_schema_def(&full_path) {
-                        exec_assign(state, &full_path, json_val)
+                        exec_assign_schema(state, &full_path, json_val)
                     } else {
                         match op {
                             AssignOp::Assign => {
@@ -226,8 +276,27 @@ fn execute_block<'a>(
                     script_str,
                     trace,
                     violations,
+                    required_warned,
                     atomic,
                 );
+
+                // Block end: warn about missing required fields under this block prefix.
+                // (Only a warning; does not affect atomicity.)
+                if res.is_ok() {
+                    let line = source
+                        .get_offset_line(stmt.span.start)
+                        .map(|(_, l, _)| l + 1)
+                        .unwrap_or(0);
+                    warn_missing_required(
+                        state,
+                        context,
+                        line,
+                        trace,
+                        required_warned,
+                        path_to_string(context),
+                    );
+                }
+
                 context.truncate(original_len);
                 match res {
                     Ok(_) => Ok(ExecStep {
@@ -276,4 +345,3 @@ fn execute_block<'a>(
     }
     Ok(())
 }
-
