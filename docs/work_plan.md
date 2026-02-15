@@ -95,13 +95,13 @@
 ### Implemented So Far
 - **Node “contract” harness (fast smoke test):**
   - `nas-runner/node_tests/mock_js_slash_runner_env.mjs`: minimal mocks for `eventOn`, `tavern_events`, `getChatMessages`, `updateVariablesWith`, lorebook APIs, `toastr`, `atob`, and ESM loading for the bundle.
-  - `nas-runner/node_tests/nas_runner_integration.test.mjs`: asserts `MESSAGE_RECEIVED` writes `__nas_state__`, chat vars (`nas_output`, `nas_error`, etc), and `nas_engine.build_id`.
+  - `nas-runner/node_tests/nas_runner_integration.test.mjs`: covers role events (`MESSAGE_SENT`/`MESSAGE_RECEIVED`), `<UpdateVariable>` parsing rules, multi-message propagation, swipe/regeneration rollback, and asserts `nas_engine.build_id`.
 - **Headless Chromium iframe harness (closer to real JS-Slash-Runner):**
   - `nas-runner/browser_tests/nas_runner_iframe_integration.test.mjs`: creates a real `<iframe srcdoc=...>` that runs:
     - `JS-Slash-Runner/src/iframe/parent_jquery.js`
     - `JS-Slash-Runner/src/iframe/predefine.js`
     - then loads `nas-runner/dist/nas_runner.bundle.js` as `<script type="module">`
-  - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events.MESSAGE_RECEIVED` and asserts the variable writes.
+  - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events` to assert: basic execution, `GENERATION_STARTED` rollback, and `MESSAGE_SWIPED` writes to the new swipe slot.
   - Note: this test expects a local JS-Slash-Runner checkout at `../JS-Slash-Runner` (it is ignored by this repo); if missing, the test is skipped.
 - **CDP “live browser” driver (E2E in real SillyTavern UI):**
   - `nas-runner/dev_tools/live_test_driver.mjs`: attaches to a running SillyTavern tab and inserts a message, then asserts `__nas_state__` + `nas_engine` writes via `TavernHelper`.
@@ -130,7 +130,8 @@
 ### Known Gaps / TODO
 - Expand browser test coverage:
   - `[NAS_InitVar]` lorebook schema initialization + merge (`nasSchemas`) path.
-  - Multi-message history + rollback (`GENERATION_STARTED` handler) behavior.
+  - `MESSAGE_EDITED` semantics (ensure edits don’t accidentally chain state off a stale swipe/state).
+  - Longer histories (3+ messages, mixed roles) and repeated swipes (multiple swipe slots).
   - Verify expected variable naming conventions (`__nas_state__` vs other aliases) against intended JS-Slash-Runner UX.
 - Decide “source of truth” for integration tests:
   - Keep Node harness as quick regression smoke test.
