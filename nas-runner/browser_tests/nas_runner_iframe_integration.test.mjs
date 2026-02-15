@@ -224,6 +224,7 @@ test(
     assert.equal(snapshot.msgVars.__nas_state__.foo, 1);
     assert.equal(snapshot.chatVars.nas_error, null);
     assert.match(snapshot.chatVars.nas_output, /"foo"\s*:\s*1(?:\.0+)?/);
+    assert.ok(typeof snapshot.chatVars.nas_engine?.build_id === 'string');
     assert.ok(snapshot.toastrCalls.some(c => c.level === 'success'));
   } finally {
     await page.close().catch(() => {});

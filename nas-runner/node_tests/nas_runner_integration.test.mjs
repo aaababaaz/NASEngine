@@ -17,6 +17,7 @@ test('NAS Runner updates message __nas_state__ and chat variables', async () => 
     assert.equal(env.chat_metadata.variables?.nas_error, null);
     assert.ok(typeof env.chat_metadata.variables?.nas_output === 'string');
     assert.match(env.chat_metadata.variables.nas_output, /"foo"\s*:\s*1/);
+    assert.ok(typeof env.chat_metadata.variables?.nas_engine?.build_id === 'string');
   } finally {
     env.dispose();
   }

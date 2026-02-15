@@ -212,6 +212,9 @@
                 console.log('[NAS-Runner] Executing with state:', currentStateJson);
                 const result_json = execute_nas(fullScript, currentStateJson);
                 const result = JSON.parse(result_json);
+                if (result.engine) {
+                    console.log('[NAS-Runner] Engine:', result.engine);
+                }
 
                 await updateVariablesWith(existingChatVars => {
                     const newChatVars = existingChatVars || {};
@@ -222,6 +225,7 @@
                         newChatVars.nas_output = JSON.stringify(lastState, null, 2);
                     }
 
+                    newChatVars.nas_engine = result.engine || null;
                     newChatVars.nas_error = result.error || null;
                     newChatVars.nas_delta_output = result.diff || null;
                     newChatVars.nas_report = result.report || null;
@@ -236,6 +240,7 @@
                     } else {
                         newVars.__nas_state__ = lastState;
                     }
+                    newVars.nas_engine = result.engine || null;
                     newVars.nas_error = result.error || null;
                     newVars.nas_delta_output = result.diff || null;
                     return newVars;
