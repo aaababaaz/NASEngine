@@ -16,11 +16,7 @@
 - `cargo run`: run the demo CLI.
 - `cargo test` / `cargo test --test <file_stem>`: run all tests or a single integration target (e.g. `cargo test --test table_schema_tests`).
 - `cargo fmt`: format (rustfmt); `cargo clippy --all-targets --all-features -- -D warnings`: lint.
-- Runner/JS:
-  - `cd nas-runner && node build.js`: rebuild `dist/nas_runner.bundle.js`.
-  - `cd nas-runner && npm run test:node`: Node mock of JS-Slash-Runner contracts.
-  - `cd nas-runner && npm run test:browser`: headless Chromium iframe bootstrap (predefine.js path).
-  - `cd nas-runner && npm run test:live`: attach to a real SillyTavern tab via CDP (requires remote debug port).
+- Runner/JS: `cd nas-runner && node build.js`, then `npm run test:node` / `test:browser` / `test:live`.
 
 ## Coding Style & Naming
 
@@ -31,8 +27,8 @@
 ## Testing Guidelines
 
 - Add regression tests under `tests/` whenever fixing engine behavior; assert both final state (`State::to_json()`) and trace/error/report output.
-- For runner compatibility, prefer `cd nas-runner && npm run test:node` (fast) and `npm run test:browser` (closest to JS-Slash-Runner iframe behavior).
-- For `test:live`, launch Chromium/Chrome with CDP enabled (example): `chromium --remote-debugging-port=9222 --user-data-dir=/tmp/nas-cdp`.
+- Runner tests: `npm run test:node` (fast), `npm run test:browser` (iframe bootstrap), `npm run test:live` (real tab via CDP).
+- CDP example: `chromium --remote-debugging-port=9222 --user-data-dir=/tmp/nas-cdp`.
 
 ## Commit & Pull Request Guidelines
 
@@ -43,4 +39,6 @@
 
 - `__nas__` is reserved: only `__nas__.schema.*` and `__nas__.settings.*`; reject data paths containing `.__attr` to keep state “pure JSON”.
 - Table data in state is **array-of-objects** (NoSQL style); TOON renders arrays-of-objects as tabular arrays (`key[N]{fields}: …`). Legacy `{"__type":"table","fields","rows"}` may appear in old states and is migrated for compatibility.
+- Engine is intentionally **stateless** (see `docs/design_v1.4.md`): state is passed in/out; avoid hidden global state.
+- Parser note: `\\n` is a hard statement separator—no multi-line `{...}` / `[...]` literals; use blocks (`path:` + indented assignments) for complex writes.
 - Keep behavior changes tracked in `docs/patch_v1.5.md`; keep current work/TODOs in `docs/work_plan.md`.
