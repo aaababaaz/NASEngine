@@ -1,19 +1,26 @@
 # Repository Guidelines
 
-## Project Structure
+## Project Structure & Module Organization
 
-- `src/`: core engine (lexer/parser/AST, execution + schema validation, reporting/TOON). Entrypoints: `src/lib.rs` (library), `src/main.rs` (demo CLI).
-- `tests/`: Rust integration tests (`tests/*.rs`)—add regressions here.
-- `docs/`: specs + patch notes (`spec_v1.4.md`, `NAS_with_NoSQL.md`, `TOON.md`, `patch_v1.5.md`, `work_plan.md`).
-- `nas-wasm-bridge/`: wasm-bindgen bridge (generated `nas-wasm-bridge/pkg/`).
-- `nas-runner/`: JS-Slash-Runner bundle + harness (generated `nas-runner/dist/`).
+- `src/`: core NAS engine (lexer/parser/AST, execution engine, schema + validation, reporting).
+  - Entry points: `src/lib.rs` (library), `src/main.rs` (demo CLI).
+  - Engine internals live under `src/engine/`.
+- `tests/`: Rust integration tests (`tests/*.rs`) for parsing/execution/schema/reporting.
+- `docs/`: specs + working notes (`docs/spec_v1.4.md`, `docs/NAS_with_NoSQL.md`, `docs/TOON.md`) and deltas/TODOs (`docs/patch_v1.5.md`, `docs/work_plan.md`).
+- `nas-wasm-bridge/`: wasm-bindgen bridge (generated output: `nas-wasm-bridge/pkg/`).
+- `nas-runner/`: JS-Slash-Runner-compatible bundle + test harness (generated output: `nas-runner/dist/`).
 
-## Build, Test, and Dev Commands
+## Build, Test, and Development Commands
 
-- `cargo build` / `cargo build --release`: build.
-- `cargo test` / `cargo test --test <name>`: run all tests or one integration test.
-- `cargo fmt`: format; `cargo clippy --all-targets --all-features -- -D warnings`: lint.
-- Runner: `cd nas-runner && node build.js`, `npm run test:node`, `npm run test:browser`, `npm run test:live` (CDP attach to a real tab).
+- `cargo build` / `cargo build --release`: build debug/release.
+- `cargo run`: run the demo CLI.
+- `cargo test` / `cargo test --test <file_stem>`: run all tests or a single integration target (e.g. `cargo test --test table_schema_tests`).
+- `cargo fmt`: format (rustfmt); `cargo clippy --all-targets --all-features -- -D warnings`: lint.
+- Runner/JS:
+  - `cd nas-runner && node build.js`: rebuild `dist/nas_runner.bundle.js`.
+  - `cd nas-runner && npm run test:node`: Node mock of JS-Slash-Runner contracts.
+  - `cd nas-runner && npm run test:browser`: headless Chromium iframe bootstrap (predefine.js path).
+  - `cd nas-runner && npm run test:live`: attach to a real SillyTavern tab via CDP (requires remote debug port).
 
 ## Coding Style & Naming
 
@@ -21,13 +28,19 @@
 - Naming: files/modules `snake_case`, types `CamelCase`, functions `snake_case`.
 - Don’t edit generated outputs: `target/`, `nas-wasm-bridge/pkg/`, `nas-runner/dist/`.
 
-## Data Model & Settings
+## Testing Guidelines
 
-- `__nas__` is reserved: only `__nas__.schema.*` and `__nas__.settings.*`; reject data paths containing `.__attr`.
-- Tables in state use JSON **array-of-objects**; TOON renders these as tabular arrays (`key[N]{fields}: …`). Legacy `{"__type":"table","fields","rows"}` may appear in old states and is migrated for compatibility.
-- Useful settings: `__nas__.settings.transaction_atomic_mode`, `__nas__.settings.table.warn_dynamic_column`, `__nas__.settings.report.{format,compact,annotate}`.
+- Add regression tests under `tests/` whenever fixing engine behavior; assert both final state (`State::to_json()`) and trace/error/report output.
+- For runner compatibility, prefer `cd nas-runner && npm run test:node` (fast) and `npm run test:browser` (closest to JS-Slash-Runner iframe behavior).
+- For `test:live`, launch Chromium/Chrome with CDP enabled (example): `chromium --remote-debugging-port=9222 --user-data-dir=/tmp/nas-cdp`.
 
-## Testing & PRs
+## Commit & Pull Request Guidelines
 
-- Assert both state (`State::to_json()`) and trace/error/report output.
-- Prefer Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`). PRs: include a minimal NAS script repro, relevant doc links, and commands run.
+- Prefer Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`) with a short, specific subject.
+- PRs should include: intent, a minimal NAS script reproducer, which docs/spec sections it touches, and commands run (at least `cargo test`).
+
+## Architecture Notes (for contributors/agents)
+
+- `__nas__` is reserved: only `__nas__.schema.*` and `__nas__.settings.*`; reject data paths containing `.__attr` to keep state “pure JSON”.
+- Table data in state is **array-of-objects** (NoSQL style); TOON renders arrays-of-objects as tabular arrays (`key[N]{fields}: …`). Legacy `{"__type":"table","fields","rows"}` may appear in old states and is migrated for compatibility.
+- Keep behavior changes tracked in `docs/patch_v1.5.md`; keep current work/TODOs in `docs/work_plan.md`.
