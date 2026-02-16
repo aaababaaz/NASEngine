@@ -1,7 +1,7 @@
 //! 错误报告和状态可视化模块。
 
 use crate::engine::{ExecutionOutput, TraceEvent};
-use crate::toon::ToonFormatter;
+use crate::toon::{ToonFormatter, ToonOptions};
 use ariadne::{Color, Config, Label, LabelAttach, Report, ReportKind, Source};
 use serde_json::Value as JsonValue;
 use std::io::Write;
@@ -58,27 +58,33 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     }
 
     // Settings
-    let (compact_mode, output_format, annotate_mode) = if let Some(state) = &output.final_state {
-        let json = state.to_full_json();
-        let settings = json.get("__nas__").and_then(|n| n.get("settings"));
-        let report = settings.and_then(|s| s.get("report"));
-        let compact = report
-            .and_then(|r| r.get("compact"))
-            .and_then(|c| c.as_bool())
-            .unwrap_or(false);
-        let format = report
-            .and_then(|r| r.get("format"))
-            .and_then(|f| f.as_str())
-            .unwrap_or("jsonc")
-            .to_string();
-        let annotate = report
-            .and_then(|r| r.get("annotate"))
-            .and_then(|a| a.as_bool())
-            .unwrap_or(false);
-        (compact, format, annotate)
-    } else {
-        (false, "jsonc".to_string(), false)
-    };
+    let (compact_mode, output_format, annotate_mode, force_tabular_arrays) =
+        if let Some(state) = &output.final_state {
+            let json = state.to_full_json();
+            let settings = json.get("__nas__").and_then(|n| n.get("settings"));
+            let report = settings.and_then(|s| s.get("report"));
+            let toon = settings.and_then(|s| s.get("toon"));
+            let compact = report
+                .and_then(|r| r.get("compact"))
+                .and_then(|c| c.as_bool())
+                .unwrap_or(false);
+            let format = report
+                .and_then(|r| r.get("format"))
+                .and_then(|f| f.as_str())
+                .unwrap_or("jsonc")
+                .to_string();
+            let annotate = report
+                .and_then(|r| r.get("annotate"))
+                .and_then(|a| a.as_bool())
+                .unwrap_or(false);
+            let force_tabular = toon
+                .and_then(|t| t.get("force_tabular_arrays"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            (compact, format, annotate, force_tabular)
+        } else {
+            (false, "jsonc".to_string(), false, true)
+        };
 
     let config = Config::default()
         .with_compact(compact_mode)
@@ -108,21 +114,20 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
         writeln!(&mut buffer, "\n=== Current State ===").unwrap();
         if output_format == "toon" {
             let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
-            if annotate_mode {
-                writeln!(
-                    &mut buffer,
-                    "{}",
-                    ToonFormatter::format_annotated(&state.to_json(), schema_root)
+            let toon_options = ToonOptions {
+                annotate: annotate_mode,
+                force_tabular_arrays,
+            };
+            writeln!(
+                &mut buffer,
+                "{}",
+                ToonFormatter::format_with_schema_options(
+                    &state.to_json(),
+                    schema_root,
+                    toon_options
                 )
-                .unwrap();
-            } else {
-                writeln!(
-                    &mut buffer,
-                    "{}",
-                    ToonFormatter::format_with_schema(&state.to_json(), schema_root)
-                )
-                .unwrap();
-            }
+            )
+            .unwrap();
         } else {
             // Default JSONC
             let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));

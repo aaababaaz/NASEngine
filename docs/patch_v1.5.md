@@ -18,12 +18,15 @@
 - `__nas__.settings.report.compact: bool`（默认 `false`）
 - `__nas__.settings.report.annotate: bool`（默认 `false`）
   - `true`：当 `format="toon"` 时，TOON 输出会在每个键前注入 schema 注释（`__attr.description` 与 `type/constraint` 元信息），用于 LLM 读取与调试。
+- `__nas__.settings.toon.force_tabular_arrays: bool`（默认 `true`）
+  - `true`：当 schema 声明为 table（`__attr.type="table"`）时，即使行是 sparse/non-uniform，也优先输出 TOON tabular arrays（缺失 cell 输出为 `null` 以保持列对齐）。
+  - `false`：遵循 TOON spec 的 tabular detection（要求所有行键集合一致）；否则回退到 “Objects as List Items” 的展开列表格式。
 
 ## 3) Table / 条件路径语义（TOON 借鉴）
 
 内部 Table 表示（v1.5 方向）：
 - **唯一表示：JSON array-of-objects（NoSQL 风格）**：`users = [{"id":1,"name":"Alice"}, ...]`
-- 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows；缺失 cell 输出为 `null` 以保持列对齐）。
+- 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows）。当 `__nas__.settings.toon.force_tabular_arrays=true`（默认）时，缺失 cell 输出为 `null` 以保持列对齐。
 - **不兼容旧格式**：`{"__type":"table","fields","rows"}` 不再被引擎当作 table（它只是普通 object；不会被迁移/投影）。
   - 理由：该格式会引入 “table vs object” 的二义性（object 被追加任意 key 时语义崩坏），且与 schema 路径同构原则冲突。
   - v1.5 约定：table 的“类型声明”只通过 `__nas__.schema.<path>.__attr.type = "table"` 来表达（而不是靠数据里的 `__type` tag）。

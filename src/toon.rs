@@ -5,24 +5,58 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt::Write;
 
+#[derive(Debug, Clone, Copy)]
+pub struct ToonOptions {
+    pub annotate: bool,
+    pub force_tabular_arrays: bool,
+}
+
+impl Default for ToonOptions {
+    fn default() -> Self {
+        Self {
+            annotate: false,
+            force_tabular_arrays: true,
+        }
+    }
+}
+
 pub struct ToonFormatter;
 
 impl ToonFormatter {
     pub fn format(val: &Value) -> String {
-        Self::format_with_options(val, None, false)
+        Self::format_with_options(val, None, ToonOptions::default())
     }
 
     pub fn format_with_schema(val: &Value, schema_root: Option<&Value>) -> String {
-        Self::format_with_options(val, schema_root, false)
+        Self::format_with_options(val, schema_root, ToonOptions::default())
     }
 
     pub fn format_annotated(val: &Value, schema_root: Option<&Value>) -> String {
-        Self::format_with_options(val, schema_root, true)
+        Self::format_with_options(
+            val,
+            schema_root,
+            ToonOptions {
+                annotate: true,
+                ..ToonOptions::default()
+            },
+        )
     }
 
-    fn format_with_options(val: &Value, schema_root: Option<&Value>, annotate: bool) -> String {
+    pub fn format_with_schema_options(
+        val: &Value,
+        schema_root: Option<&Value>,
+        options: ToonOptions,
+    ) -> String {
+        Self::format_with_options(val, schema_root, options)
+    }
+
+    fn format_with_options(
+        val: &Value,
+        schema_root: Option<&Value>,
+        options: ToonOptions,
+    ) -> String {
         let mut out = String::new();
-        format_recursive(&mut out, val, schema_root, 0, None, annotate);
+        format_recursive(&mut out, val, schema_root, 0, None, options);
         // Ensure no trailing newline? TOON spec: "No trailing newline at the end of the document"
         if out.ends_with('\n') {
             out.pop();
@@ -37,11 +71,11 @@ fn format_recursive(
     schema: Option<&Value>,
     depth: usize,
     key: Option<&str>,
-    annotate: bool,
+    options: ToonOptions,
 ) {
     let indent = "  ".repeat(depth);
 
-    if annotate {
+    if options.annotate {
         if let Some(k) = key {
             if k != "__nas__" {
                 write_schema_comments(out, schema, &indent);
@@ -60,7 +94,7 @@ fn format_recursive(
                         continue;
                     } // Hide system internal state
                     let child_schema = schema_child(schema, sub_k);
-                    format_recursive(out, sub_v, child_schema, depth + 1, Some(sub_k), annotate);
+                    format_recursive(out, sub_v, child_schema, depth + 1, Some(sub_k), options);
                 }
             } else {
                 // Root object or inline anonymous? Root usually has no key.
@@ -69,12 +103,12 @@ fn format_recursive(
                         continue;
                     }
                     let child_schema = schema_child(schema, sub_k);
-                    format_recursive(out, sub_v, child_schema, depth, Some(sub_k), annotate);
+                    format_recursive(out, sub_v, child_schema, depth, Some(sub_k), options);
                 }
             }
         }
         Value::Array(arr) => {
-            if let Some(fields) = tabular_fields_for_object_array(arr, schema) {
+            if let Some(fields) = tabular_fields_for_object_array(arr, schema, options) {
                 format_object_array_tabular(out, arr, &fields, depth, key);
                 return;
             }
@@ -116,13 +150,13 @@ fn format_recursive(
                                     None,
                                     0,
                                     Some(first_k),
-                                    annotate,
+                                    options,
                                 );
                                 write!(out, "{}", temp).unwrap();
 
                                 // Print remaining fields indented
                                 for (k, v) in iter {
-                                    format_recursive(out, v, None, depth + 1, Some(k), annotate);
+                                    format_recursive(out, v, None, depth + 1, Some(k), options);
                                 }
                             } else {
                                 // Empty object "{}" inside list -> "-"
@@ -131,7 +165,7 @@ fn format_recursive(
                         } else {
                             // Array or Table inside list
                             out.push('\n');
-                            format_recursive(out, item, None, depth + 2, None, annotate);
+                            format_recursive(out, item, None, depth + 2, None, options);
                         }
                     } else {
                         writeln!(out, "{}", format_prim(item)).unwrap();
@@ -202,13 +236,18 @@ fn write_schema_comments(out: &mut String, schema: Option<&Value>, indent: &str)
     }
 }
 
-fn tabular_fields_for_object_array(arr: &[Value], schema: Option<&Value>) -> Option<Vec<String>> {
+fn tabular_fields_for_object_array(
+    arr: &[Value],
+    schema: Option<&Value>,
+    options: ToonOptions,
+) -> Option<Vec<String>> {
     let schema_order = schema_field_order(schema);
     let schema_is_table = schema
         .and_then(|s| s.get("__attr"))
         .and_then(|a| a.get("type"))
         .and_then(|t| t.as_str())
         == Some("table");
+    let force_tabular_arrays = options.force_tabular_arrays;
 
     // Empty array: only tabularize when schema declares a table and provides a field order.
     if arr.is_empty() {
@@ -250,9 +289,32 @@ fn tabular_fields_for_object_array(arr: &[Value], schema: Option<&Value>) -> Opt
     // Avoid accidental "tabularization" for heterogeneous arrays-of-objects
     // where no key is common across all rows (e.g. [{"a":1},{"b":2}]).
     //
-    // For schema-declared tables, we still prefer tabular output even if rows are sparse or
-    // disjoint (missing fields are rendered as `null` cells).
-    if !schema_is_table && intersection.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+    // For schema-declared tables, we can force tabular output even if rows are sparse or disjoint
+    // (missing fields are rendered as `null` cells), but this is not TOON-spec tabular detection.
+    // It is controlled by `__nas__.settings.toon.force_tabular_arrays` (default: true).
+    let intersection_empty = intersection.as_ref().map(|s| s.is_empty()).unwrap_or(true);
+    if intersection_empty && !(schema_is_table && force_tabular_arrays) {
+        return None;
+    }
+
+    // Strict/spec mode: require all rows to have the same set of keys.
+    // (If they do not, the encoder must fall back to "Objects as List Items".)
+    if !force_tabular_arrays {
+        let inter_len = intersection.as_ref().map(|s| s.len()).unwrap_or(0);
+        if inter_len != fields.len() {
+            return None;
+        }
+        for item in arr {
+            let obj = item.as_object().expect("checked above");
+            if obj.len() != fields.len() {
+                return None;
+            }
+        }
+    }
+
+    // Spec guard (non-forced arrays-of-objects): require a non-empty intersection so we don't
+    // accidentally tabularize disjoint objects.
+    if !schema_is_table && intersection_empty {
         return None;
     }
 

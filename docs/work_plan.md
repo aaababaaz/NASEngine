@@ -12,7 +12,7 @@
   - Legacy `{"__type":"table","fields","rows"}` is **not** supported as a table in v1.5 (it is treated as a normal object; no migration/projection).
   - Row-level `null`/unset is represented as a **sparse object**: setting a cell to `null` removes the key; if a row becomes `{}`, it is pruned from the table (treated as row delete).
   - Schema can be declared after data exists: setting `__nas__.schema.<path>.__attr.type = "table"` validates the current value is `[]` or an array-of-objects; otherwise it errors (`Schema Type Conversion`).
-  - TOON output supports tabular rendering for schema-declared tables (array-of-objects) and prefers schema-driven field order; missing cells are rendered as `null` to keep a stable tabular shape. Optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
+  - TOON output supports tabular rendering for schema-declared tables (array-of-objects) and prefers schema-driven field order. Missing cells are rendered as `null` when `__nas__.settings.toon.force_tabular_arrays = true` (default), otherwise it follows TOON spec detection and may fall back to “Objects as List Items”. Optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
 - Schema completeness progress:
   - Recursive schema validation is implemented for object/array/table sub-structures (spec v1.4 alignment).
   - Missing `required` fields emit trace warnings at block end and script end (no hard error).
@@ -31,6 +31,7 @@
 ## System Settings (`__nas__.settings`)
 - `__nas__.settings.transaction_atomic_mode` (bool, default `true`): when `false`, execution becomes non-atomic (continue after errors; collect trace + violations).
 - `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`).
+- `__nas__.settings.toon.force_tabular_arrays` (bool, default `true`): when `false`, TOON encoder uses strict tabular detection (uniform keys); when `true`, schema-declared tables may be forced into tabular arrays with missing cells rendered as `null`.
 
 ## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
 - **Primary (v1.5 direction, LLM-friendly + stateless):** treat “table” as **JSON array-of-objects** (NoSQL style), and only render it as TOON tabular arrays on output.

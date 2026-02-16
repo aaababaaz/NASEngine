@@ -88,6 +88,7 @@ This repo implements **NAS (Natural Action Script)** as a stateless Rust engine 
 - Reporting knobs:
   - `__nas__.settings.report.format = "jsonc" | "toon"`.
   - `__nas__.settings.report.annotate = true` injects schema descriptions (`__attr.description`) into TOON output.
+  - `__nas__.settings.toon.force_tabular_arrays = true|false` (default `true`; when `false`, tabular arrays require uniform keys per TOON spec).
 - Runner contract (JS-Slash-Runner/SillyTavern):
   - Events differ by role: user messages often emit `MESSAGE_SENT`, assistant messages `MESSAGE_RECEIVED`; handle both (plus swipe/edit).
   - NAS script extraction: execute all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise execute only the **last** ```nas fence.

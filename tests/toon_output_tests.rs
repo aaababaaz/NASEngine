@@ -1,4 +1,5 @@
 use nas_engine::toon::ToonFormatter;
+use nas_engine::toon::ToonOptions;
 use serde_json::json;
 
 #[test]
@@ -91,6 +92,35 @@ fn test_toon_formatter_table_schema_tabularizes_sparse_rows() {
 
     let output = ToonFormatter::format_with_schema(&v, Some(&schema));
     let expected = "npcs[2]{id,name}:\n  1,null\n  null,Bandit";
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn test_toon_formatter_table_schema_force_tabular_disabled_falls_back_to_list_items() {
+    let v = json!({
+        "npcs": [
+            {"id": 1},
+            {"name": "Bandit"}
+        ]
+    });
+    let schema = json!({
+        "npcs": {
+            "__attr": {
+                "type": "table",
+                "fields_order": ["id", "name"]
+            }
+        }
+    });
+
+    let output = ToonFormatter::format_with_schema_options(
+        &v,
+        Some(&schema),
+        ToonOptions {
+            annotate: false,
+            force_tabular_arrays: false,
+        },
+    );
+    let expected = "npcs[2]:\n  - id: 1\n  - name: Bandit";
     assert_eq!(output, expected);
 }
 
