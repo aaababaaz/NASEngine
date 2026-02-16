@@ -14,10 +14,11 @@
 - Dynamic columns: matched conditional assigns create missing columns (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Deep updates are strict: only create containers on `null/missing`; error if an intermediate is a non-container (`a.b = 2` then `a.b.c = ...`).
 - Reporting: parse errors still include last valid `=== Current State ===`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
+- `ExecutionOutput.final_state` is always present (no `Option<State>`), simplifying consumers and ensuring reports always have a last-known state.
 - Runner: executes all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise executes only the **last** ```nas fence. Swipe/regenerate rolls **chat vars** back to the last executed snapshot before the assistant message (prevents “future info” but preserves `nas_report`). `MESSAGE_SWIPED` / `MESSAGE_EDITED` replay forward from the changed message to keep later `__nas_state__` chains consistent.
 
 ### Toolchain note
-- `wasm-bindgen-cli` must match the crate (`wasm-bindgen = 0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
+- `wasm-bindgen-cli` must match the crate (`wasm-bindgen = 0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (do not hand-edit; rebuild via the commands below).
 
 ## Specs & Patches (source of truth)
 - `docs/spec_v1.4.md`: base language spec (NAS core + schema).
