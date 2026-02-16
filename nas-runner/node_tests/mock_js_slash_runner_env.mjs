@@ -43,6 +43,7 @@ export function createMockJsSlashRunnerEnv({
     MESSAGE_RECEIVED: 'message_received',
     MESSAGE_SWIPED: 'message_swiped',
     MESSAGE_EDITED: 'message_edited',
+    GENERATE_BEFORE_COMBINE_PROMPTS: 'generate_before_combine_prompts',
     GENERATION_STARTED: 'generation_started',
   };
 

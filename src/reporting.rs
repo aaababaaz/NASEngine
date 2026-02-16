@@ -95,11 +95,12 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     if let Some(err) = &output.error {
         for v in &err.violations {
             let label_msg = format!("Expected {:?}, Found {:?}", v.expected, v.found);
-            Report::build(ReportKind::Error, "script.nas", v.location.offset)
+            let span = ("script.nas", v.location.offset..v.location.offset + 1);
+            Report::build(ReportKind::Error, span.clone())
                 .with_config(config)
                 .with_message(format!("Runtime Error: {}", v.context))
                 .with_label(
-                    Label::new(("script.nas", v.location.offset..v.location.offset + 1))
+                    Label::new(span)
                         .with_message(label_msg)
                         .with_color(Color::Red),
                 )

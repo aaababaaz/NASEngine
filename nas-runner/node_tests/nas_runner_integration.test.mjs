@@ -137,13 +137,51 @@ test('Swiping/regeneration reruns from the state before the assistant message (n
     await env.emit(env.tavern_events.MESSAGE_RECEIVED, 1);
 
     // Swipe/regenerate the last assistant message.
-    await env.emit(env.tavern_events.GENERATION_STARTED);
+    await env.emit(env.tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS, 'swipe', { depth: 0 }, false);
+    // After rollback, prompt-time variables should reflect state before the assistant,
+    // and volatile outputs must reflect the last executed snapshot (not leak "future" info).
+    assert.match(env.chat_metadata.variables?.nas_output ?? '', /"foo"\s*:\s*1/);
+    assert.equal(env.chat_metadata.variables?.nas_error ?? null, null);
+    assert.ok(typeof env.chat_metadata.variables?.nas_report === 'string');
+    assert.match(env.chat_metadata.variables.nas_report, /foo\s*=\s*1/);
+    assert.ok(env.chat_metadata.variables?.nas_delta_output && typeof env.chat_metadata.variables.nas_delta_output === 'object');
+    await env.emit(env.tavern_events.GENERATION_STARTED, 'swipe', { depth: 0 }, false);
     env.chat[1].message = 'a1 (swipe)\n```nas\nfoo += 10\n```';
     await env.emit(env.tavern_events.MESSAGE_SWIPED, 1);
 
     // Base should be foo=1 (from msg#0), not foo=2 (old msg#1 state).
     assert.equal(env.chat[1].data?.__nas_state__?.foo, 11.0);
     assert.match(env.chat_metadata.variables?.nas_output ?? '', /"foo"\s*:\s*11/);
+  } finally {
+    env.dispose();
+  }
+});
+
+test('MESSAGE_EDITED replays forward to keep state chain consistent', async () => {
+  const env = createMockJsSlashRunnerEnv({
+    chatMessages: [
+      { role: 'user', message: 'm0\n```nas\nfoo = 1\n```' },
+      { role: 'assistant', message: 'm1\n```nas\nfoo += 1\n```' },
+      { role: 'assistant', message: 'm2\n```nas\nfoo += 1\n```' },
+    ],
+  });
+
+  try {
+    await env.loadScriptFromFile(new URL('../dist/nas_runner.bundle.js', import.meta.url));
+
+    await env.emit(env.tavern_events.MESSAGE_SENT, 0);
+    await env.emit(env.tavern_events.MESSAGE_RECEIVED, 1);
+    await env.emit(env.tavern_events.MESSAGE_RECEIVED, 2);
+
+    assert.equal(env.chat[2].data?.__nas_state__?.foo, 3.0);
+
+    // Edit message #1 and replay forward.
+    env.chat[1].message = 'm1 edited\n```nas\nfoo += 10\n```';
+    await env.emit(env.tavern_events.MESSAGE_EDITED, 1);
+
+    assert.equal(env.chat[1].data?.__nas_state__?.foo, 11.0);
+    assert.equal(env.chat[2].data?.__nas_state__?.foo, 12.0);
+    assert.match(env.chat_metadata.variables?.nas_output ?? '', /"foo"\s*:\s*12/);
   } finally {
     env.dispose();
   }

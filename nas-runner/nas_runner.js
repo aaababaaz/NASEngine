@@ -11,6 +11,7 @@
 
     let execute_nas;
     let nasSchemas = {}; // Will hold the pre-defined schemas from lorebooks, under the '__nas__' key.
+    let schemaInitPromise = null;
 
     // --- 1. Initialize WASM Module ---
     try {
@@ -44,6 +45,65 @@
         }
         console.log('[NAS-Runner] No prior valid state found. Starting fresh.');
         return {};
+    };
+
+    const getLastExecutedNasSnapshot = async (start_message_id) => {
+        // Find the last message that actually executed NAS (not just state propagation).
+        if (start_message_id === undefined || start_message_id === null) {
+            const last = getChatMessages(-1, { include_swipes: false }).at(-1);
+            if (!last) {
+                return {
+                    message_id: null,
+                    state: {},
+                    formatted_state: null,
+                    engine: null,
+                    error: null,
+                    delta: null,
+                    report: null,
+                };
+            }
+            start_message_id = last.message_id;
+        }
+
+        for (let i = start_message_id; i >= 0; i--) {
+            const message = getChatMessages(i, { include_swipes: false }).at(-1);
+            const data = message?.data;
+            if (!data?.__nas_state__) continue;
+
+            // A message is considered an "executed snapshot" only if it carries execution metadata.
+            // (Messages without scripts only get __nas_state__ propagated forward.)
+            const hasMeta =
+                data &&
+                (Object.prototype.hasOwnProperty.call(data, "nas_delta_output") ||
+                    Object.prototype.hasOwnProperty.call(data, "nas_error") ||
+                    Object.prototype.hasOwnProperty.call(data, "nas_report") ||
+                    Object.prototype.hasOwnProperty.call(data, "nas_engine") ||
+                    Object.prototype.hasOwnProperty.call(data, "nas_output"));
+
+            if (!hasMeta) continue;
+
+            console.log(`[NAS-Runner] Found last executed snapshot at message_id: ${i}`);
+            return {
+                message_id: i,
+                state: data.__nas_state__,
+                formatted_state: data.nas_output ?? null,
+                engine: data.nas_engine ?? null,
+                error: data.nas_error ?? null,
+                delta: data.nas_delta_output ?? null,
+                report: data.nas_report ?? null,
+            };
+        }
+
+        console.log('[NAS-Runner] No prior executed snapshot found. Starting fresh.');
+        return {
+            message_id: null,
+            state: {},
+            formatted_state: null,
+            engine: null,
+            error: null,
+            delta: null,
+            report: null,
+        };
     };
 
     // --- 3. Initialization Logic for [NAS_InitVar] (Mimicking MagVarUpdate) ---
@@ -92,10 +152,29 @@
         }
     };
 
+    const ensureSchemasReady = async () => {
+        if (!schemaInitPromise) return;
+        try {
+            await schemaInitPromise;
+        } finally {
+            schemaInitPromise = null;
+        }
+    };
+
+    const kickSchemaInit = () => {
+        // Avoid stacking multiple concurrent initializations; keep the latest promise.
+        if (!schemaInitPromise) {
+            schemaInitPromise = initializeNasState();
+        }
+        return schemaInitPromise;
+    };
+
     // --- 4. Event: Generation Started (FIX FOR SWIPES) ---
     const onGenerationStarted = async () => {
-        // Re-run schema initialization
-        await initializeNasState();
+        // NOTE: This handler is intentionally idempotent and may run more than once per generation
+        // (e.g. on GENERATE_BEFORE_COMBINE_PROMPTS and again on GENERATION_STARTED).
+        // Only prompt-time variables are rolled back here; message state is updated when
+        // MESSAGE_SWIPED / MESSAGE_RECEIVED / MESSAGE_SENT fire.
 
         // Identify the anchor message (the last one in current chat)
         const last = getChatMessages(-1, { include_swipes: false }).at(-1);
@@ -109,26 +188,38 @@
             `[NAS-Runner] Generation Started. Rolling back context to state of msg #${rollbackAnchor} (last=${lastMsgIndex}, role=${last?.role ?? 'unknown'})`
         );
 
-        // Rollback state to that message
-        const cleanState = await getLastValidNasState(rollbackAnchor);
+        // Rollback prompt-time variables to the last executed NAS snapshot <= rollbackAnchor.
+        const snap = await getLastExecutedNasSnapshot(rollbackAnchor);
 
         // Update Chat Variables to reset context for the LLM
         await updateVariablesWith(vars => {
             const v = vars || {};
-            // Restore persistent memory (State)
-            v.nas_output = (cleanState && Object.keys(cleanState).length > 0)
-                ? JSON.stringify(cleanState, null, 2)
-                : "{}";
+            const cleanState = snap.state ?? {};
 
-            // [Logic Change] Do NOT clear nas_error/nas_report here.
-            // If the user just sent a message that caused an error, clearing it here would
-            // hide it from the user immediately because Generation starts right after Message Received.
-            // Cleanup is now handled solely by handleNasInMessage at the start of a new run.
+            // Restore persistent memory (State)
+            v.nas_output =
+                typeof snap.formatted_state === 'string' && snap.formatted_state.length > 0
+                    ? snap.formatted_state
+                    : (cleanState && Object.keys(cleanState).length > 0)
+                        ? JSON.stringify(cleanState, null, 2)
+                        : "{}";
+
+            // Restore volatiles to the snapshot (not null), so prompt stays consistent and avoids "future info".
+            v.nas_engine = snap.engine ?? null;
+            v.nas_error = snap.error ?? null;
+            v.nas_delta_output = snap.delta ?? null;
+            v.nas_report = snap.report ?? null;
 
             return v;
         }, { type: 'chat' });
 
-        console.log('[NAS-Runner] Chat variables rolled back (Volatiles preserved).');
+        console.log(
+            `[NAS-Runner] Chat variables rolled back to executed snapshot msg #${snap.message_id ?? 'none'} (anchor=${rollbackAnchor}).`
+        );
+
+        // Re-run schema initialization in the background (do not block rollback).
+        // The next NAS execution will await this via ensureSchemasReady().
+        kickSchemaInit();
     };
 
     const extractNasScripts = (message) => {
@@ -171,6 +262,8 @@
     // --- 5. Message Handling Logic ---
     const handleNasInMessage = async (message_id) => {
         if (!execute_nas) return;
+
+        await ensureSchemasReady();
 
         const chat_message = getChatMessages(message_id, { include_swipes: false }).at(-1);
         if (!chat_message) return;
@@ -240,9 +333,11 @@
                     } else {
                         newVars.__nas_state__ = lastState;
                     }
+                    newVars.nas_output = result.formatted_state || null;
                     newVars.nas_engine = result.engine || null;
                     newVars.nas_error = result.error || null;
                     newVars.nas_delta_output = result.diff || null;
+                    newVars.nas_report = result.report || null;
                     return newVars;
                 }, { type: 'message', message_id: message_id });
 
@@ -258,17 +353,35 @@
                     toastr.error('A critical error occurred in the NAS WASM module.', 'NAS Runner Error');
             }
         } else {
-            // [Fix] Propagate state forward if no script
-            if (lastState && Object.keys(lastState).length > 0) {
-                 await updateVariablesWith(existingMsgVars => {
-                    const newVars = existingMsgVars || {};
-                    if (!newVars.__nas_state__) {
-                        newVars.__nas_state__ = lastState;
-                        console.log('[NAS-Runner] Propagating state forward.');
-                    }
-                    return newVars;
-                }, { type: 'message', message_id: message_id });
-            }
+            // Propagate state forward if no script.
+            // Important: this must overwrite existing __nas_state__ to avoid stale chains after edits/swipes.
+            await updateVariablesWith(existingMsgVars => {
+                const newVars = existingMsgVars || {};
+
+                newVars.__nas_state__ = lastState;
+
+                // Messages without NAS fences should not look like "executed snapshots".
+                // Clear any stale execution metadata left over from previous content.
+                delete newVars.nas_output;
+                delete newVars.nas_engine;
+                delete newVars.nas_error;
+                delete newVars.nas_delta_output;
+                delete newVars.nas_report;
+
+                console.log('[NAS-Runner] Propagating state forward (no script).');
+                return newVars;
+            }, { type: 'message', message_id: message_id });
+        }
+    };
+
+    const replayFromMessage = async (start_message_id) => {
+        const last = getChatMessages(-1, { include_swipes: false }).at(-1);
+        const lastMsgIndex = last?.message_id ?? -1;
+        if (lastMsgIndex < 0) return;
+
+        const start = Math.max(0, Number(start_message_id));
+        for (let i = start; i <= lastMsgIndex; i++) {
+            await handleNasInMessage(i);
         }
     };
 
@@ -276,8 +389,14 @@
     // Register all relevant message events so NAS works regardless of role and supports edits/swipes.
     if (tavern_events.MESSAGE_SENT) eventOn(tavern_events.MESSAGE_SENT, handleNasInMessage);
     if (tavern_events.MESSAGE_RECEIVED) eventOn(tavern_events.MESSAGE_RECEIVED, handleNasInMessage);
-    if (tavern_events.MESSAGE_SWIPED) eventOn(tavern_events.MESSAGE_SWIPED, handleNasInMessage);
-    if (tavern_events.MESSAGE_EDITED) eventOn(tavern_events.MESSAGE_EDITED, handleNasInMessage);
+    // Swipes/edits mutate prior message content; replay forward to keep message state chains consistent.
+    if (tavern_events.MESSAGE_SWIPED) eventOn(tavern_events.MESSAGE_SWIPED, replayFromMessage);
+    if (tavern_events.MESSAGE_EDITED) eventOn(tavern_events.MESSAGE_EDITED, replayFromMessage);
+    // [Fix] Ensure prompt-time rollback happens early (before prompts are combined),
+    // and also keep GENERATION_STARTED as a safety net for differing SillyTavern flows.
+    if (tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS) {
+        eventOn(tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS, onGenerationStarted);
+    }
     // [Fix] Hook generation start for rollback
     eventOn(tavern_events.GENERATION_STARTED, onGenerationStarted);
 

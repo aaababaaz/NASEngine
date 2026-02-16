@@ -30,8 +30,12 @@ pub(super) fn path_to_string(path: &[PathSegment]) -> String {
 
 pub(super) fn span_to_loc(span: Span, source: &Source<&str>) -> Location {
     let (line, col) = source
-        .get_offset_line(span.start)
-        .map(|(_, l, c)| (l + 1, c + 1))
+        .get_byte_line(span.start)
+        .and_then(|(line_obj, l, c)| {
+            let line_text = source.get_line_text(line_obj)?;
+            let c = line_text[..c.min(line_text.len())].chars().count();
+            Some((l + 1, c + 1))
+        })
         .unwrap_or((0, 0));
     Location {
         line,

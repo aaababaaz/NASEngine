@@ -1,28 +1,31 @@
 # NAS Engine Work Plan
 
 ## Current Status (2026-02-16)
-- Runner automation works end-to-end: Node mock, headless Chromium iframe bootstrap, and CDP “live” driver (`cd nas-runner && npm run test:*`).
-- Engine build metadata is now available everywhere:
-  - Rust: `nas_engine::version::*` (`ENGINE_VERSION`, `GIT_SHA`, `BUILD_ID`, …)
-  - WASM: `execute_nas(...)` JSON includes `engine: {...}`
-  - Runner: writes `nas_engine` into both chat vars and message vars (use `nas_engine.build_id` to detect stale bundles).
-- WASM toolchain is pinned by version: `wasm-bindgen-cli` must match the crate (currently `0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
-- Table representation refactor is in progress:
-  - Engine state uses **array-of-objects** for tables (NoSQL style).
-  - Legacy `{"__type":"table","fields","rows"}` is **not** supported as a table in v1.5 (it is treated as a normal object; no migration/projection).
-  - Row-level `null`/unset is represented as a **sparse object**: setting a cell to `null` removes the key; if a row becomes `{}`, it is pruned from the table (treated as row delete).
-  - Schema can be declared after data exists: setting `__nas__.schema.<path>.__attr.type = "table"` validates the current value is `[]` or an array-of-objects; otherwise it errors (`Schema Type Conversion`).
-  - TOON output supports tabular rendering for schema-declared tables (array-of-objects) and prefers schema-driven field order. Missing cells are rendered as `null` when `__nas__.settings.toon.force_tabular_arrays = true` (default), otherwise it follows TOON spec detection and may fall back to “Objects as List Items”. Optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
-- Schema completeness progress:
-  - Recursive schema validation is implemented for object/array/table sub-structures (spec v1.4 alignment).
-  - Missing `required` fields emit trace warnings at block end and script end (no hard error).
-  - Schema writes treat `.0` / `[0]` as string keys in the schema tree (not JSON arrays), so `[0]` templates work reliably.
+### Green builds / tests
+- Rust: `cargo test` ✅
+- Runner: `cd nas-runner && npm run test:node` ✅, `npm run test:browser` ✅
+- Live (CDP): `cd nas-runner && NAS_LIVE_ROLE=assistant NAS_EMIT_RELOAD=1 NAS_LIVE_TIMEOUT_MS=60000 npm run test:live` ✅ (requires a browser launched with a remote debug port)
+
+### Implemented baseline (v1.5 direction)
+- Engine is **stateless**: execute script against JSON state; state is passed in/out (see `docs/design_v1.4.md`).
+- Build metadata is surfaced end-to-end: Rust + WASM JSON + runner variables (`nas_engine.build_id` detects stale bundles).
+- Tables are **JSON array-of-objects**; table-ness is declared via schema. Legacy `{"__type":"table","fields","rows"}` is treated as a normal object (no migration/projection).
+- Condition paths: `AND/OR` (`&&/||`) + parentheses; UTF-8 paths; **0-match emits trace warning and is a no-op** (skips validation).
+- Dynamic columns: matched conditional assigns create missing columns (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
+- Deep updates are strict: only create containers on `null/missing`; error if an intermediate is a non-container (`a.b = 2` then `a.b.c = ...`).
+- Reporting: parse errors still include last valid `=== Current State ===`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
+- Runner: executes all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise executes only the **last** ```nas fence. Swipe/regenerate rolls **chat vars** back to the last executed snapshot before the assistant message (prevents “future info” but preserves `nas_report`). `MESSAGE_SWIPED` / `MESSAGE_EDITED` replay forward from the changed message to keep later `__nas_state__` chains consistent.
+
+### Toolchain note
+- `wasm-bindgen-cli` must match the crate (`wasm-bindgen = 0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
 
 ## Specs & Patches (source of truth)
 - `docs/spec_v1.4.md`: base language spec (NAS core + schema).
 - `docs/NAS_with_NoSQL.md`: Table / conditional path semantics + examples (may contain v1.5 deltas).
 - `docs/TOON.md`: TOON format reference (used by `report.format = "toon"`).
 - `docs/patch_v1.5.md`: v1.5 draft patch notes (records deltas + open questions).
+- `docs/settings.template.nas`: exhaustive, commented template for `__nas__.settings.*` (copy/paste presets).
+- `docs/nas_runner_notes.md`: runner-specific dev notes (swipe/regenerate rollback; swipe/edit replay).
 
 ## Core Assumptions (LLM Runtime)
 - The NAS “current” state is always the latest state and is placed at the end of the LLM’s message sequence by the host framework.
@@ -30,7 +33,8 @@
 
 ## System Settings (`__nas__.settings`)
 - `__nas__.settings.transaction_atomic_mode` (bool, default `true`): when `false`, execution becomes non-atomic (continue after errors; collect trace + violations).
-- `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`).
+- `__nas__.settings.table.warn_dynamic_column` (bool, default `false`): when `true`, conditional updates that create new columns emit a trace warning (typo safety).
+- `__nas__.settings.report.*`: report formatting knobs (e.g. `format = "jsonc" | "toon"`, `compact = true|false`, `annotate = true|false`).
 - `__nas__.settings.toon.force_tabular_arrays` (bool, default `true`): when `false`, TOON encoder uses strict tabular detection (uniform keys); when `true`, schema-declared tables may be forced into tabular arrays with missing cells rendered as `null`.
 
 ## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
@@ -121,6 +125,8 @@
 
 ### Event + Parsing Contract (runner-side)
 - JS-Slash-Runner emits **different events by role**: user inserts typically trigger `MESSAGE_SENT`, assistant inserts trigger `MESSAGE_RECEIVED`. NAS runner must handle both (plus `MESSAGE_SWIPED` / `MESSAGE_EDITED`).
+- Prompt-time rollback (swipe/regenerate correctness):
+  - On `tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS` (and fallback `tavern_events.GENERATION_STARTED`), roll chat vars back to the last **executed snapshot** (state + report/error/diff) **before** the assistant message being regenerated, to avoid leaking “future info” while still preserving the last valid `nas_report`.
 - NAS script extraction:
   - Preferred: execute all ```nas fences **inside** `<UpdateVariable>...</UpdateVariable>` blocks.
   - Fallback: if no `<UpdateVariable>` exists, execute **only the last** ```nas fence (avoid “draft/thinking” earlier fences).
@@ -134,7 +140,7 @@
     - `JS-Slash-Runner/src/iframe/parent_jquery.js`
     - `JS-Slash-Runner/src/iframe/predefine.js`
     - then loads `nas-runner/dist/nas_runner.bundle.js` as `<script type="module">`
-  - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events` to assert: basic execution, `GENERATION_STARTED` rollback, and `MESSAGE_SWIPED` writes to the new swipe slot.
+  - The parent page provides a minimal `TavernHelper._bind` + variables/chat stubs, then triggers `tavern_events` to assert: basic execution, prompt-time rollback (restores last executed snapshot; avoids “future info”), and `MESSAGE_SWIPED` writes to the new swipe slot.
   - Note: this test expects a local JS-Slash-Runner checkout at `../JS-Slash-Runner` (it is ignored by this repo); if missing, the test is skipped.
 - **CDP “live browser” driver (E2E in real SillyTavern UI):**
   - `nas-runner/dev_tools/live_test_driver.mjs`: attaches to a running SillyTavern tab and inserts a message, then asserts `__nas_state__` + `nas_engine` writes via `TavernHelper`.
@@ -161,15 +167,14 @@
   - `NAS_LIVE_TIMEOUT_MS` (increase for slow reloads), `NAS_EMIT_RELOAD=1` (ask listener server to reload iframes), `NAS_CLEANUP=0` (keep inserted message)
 
 ### Known Gaps / TODO
-- Expand browser test coverage:
+- Expand integration test coverage:
   - `[NAS_InitVar]` lorebook schema initialization + merge (`nasSchemas`) path.
-  - `MESSAGE_EDITED` semantics (ensure edits don’t accidentally chain state off a stale swipe/state).
-  - Longer histories (3+ messages, mixed roles) and repeated swipes (multiple swipe slots).
   - Verify expected variable naming conventions (`__nas_state__` vs other aliases) against intended JS-Slash-Runner UX.
+  - (Optional) Cover `MESSAGE_DELETED` / history rewrite flows if the host starts emitting them.
 - Decide “source of truth” for integration tests:
   - Keep Node harness as quick regression smoke test.
   - Treat Chromium iframe harness as the compatibility test for JS-Slash-Runner semantics.
- - Optional “live browser” testing approach:
-   - Use JS-Slash-Runner “实时监听” (`socket.io`) to reload script iframes on bundle change.
-   - Attach an external test driver (via Chrome DevTools protocol) to a running SillyTavern tab to create messages and assert variable writes.
+- Optional “live browser” testing approach:
+  - Use JS-Slash-Runner “实时监听” (`socket.io`) to reload script iframes on bundle change.
+  - Attach an external test driver (via Chrome DevTools protocol) to a running SillyTavern tab to create messages and assert variable writes.
     

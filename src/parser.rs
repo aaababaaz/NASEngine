@@ -55,8 +55,12 @@ pub fn parse_recovery<'a>(
             .map(|e: Rich<'a, Token<'a>, Span>| {
                 let span = e.span();
                 let (line_idx, col_idx) = source
-                    .get_offset_line(span.start)
-                    .map(|(_, l, c)| (l, c))
+                    .get_byte_line(span.start)
+                    .and_then(|(line_obj, l, c)| {
+                        let line_text = source.get_line_text(line_obj)?;
+                        let c = line_text[..c.min(line_text.len())].chars().count();
+                        Some((l, c))
+                    })
                     .unwrap_or((0, 0));
 
                 let source_line = input
@@ -270,6 +274,26 @@ where
                             Token::EqEq | Token::Ne | Token::Gt | Token::Lt | Token::Ge | Token::Le
                         )
                     });
+                    let is_possible_path_value_rhs = tokens
+                        .iter()
+                        .position(|t| matches!(t, Token::Assign))
+                        .is_some_and(|eq_pos| {
+                            let rhs = tokens.get(eq_pos + 1..).unwrap_or_default();
+                            if rhs.is_empty() {
+                                return false;
+                            }
+
+                            // Only consider cases where RHS starts like a "path-ish" token.
+                            // (If RHS starts with '[' / '{' / '@TABLE', it is a literal value.)
+                            if !matches!(rhs[0], Token::Ident(_) | Token::Str(_)) {
+                                return false;
+                            }
+
+                            // A dot or index after the first atom strongly suggests the user tried
+                            // to use a path expression on RHS (or an unquoted string containing '.').
+                            rhs.iter()
+                                .any(|t| matches!(t, Token::Dot | Token::LBracket))
+                        });
 
                     let msg = if is_key_colon {
                         format!("POSSIBLE_EMPTY_BLOCK: {}", text)
@@ -277,6 +301,8 @@ where
                         format!("POSSIBLE_MULTILINE_LITERAL: {}", text)
                     } else if has_comparison_op {
                         format!("POSSIBLE_CONDITION_EXPR_STMT: {}", text)
+                    } else if is_possible_path_value_rhs {
+                        format!("POSSIBLE_PATH_VALUE_RHS: {}", text)
                     } else {
                         format!("Unrecognized syntax: `{}`.", text)
                     };

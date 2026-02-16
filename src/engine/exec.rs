@@ -187,6 +187,31 @@ fn execute_block<'a>(
                 continue;
             }
 
+            if msg.starts_with("POSSIBLE_PATH_VALUE_RHS:") {
+                let code = msg
+                    .strip_prefix("POSSIBLE_PATH_VALUE_RHS: ")
+                    .unwrap_or("?");
+                let violation = ConstraintViolation {
+                    expected: Evidence::Operation("Literal value on RHS".to_string()),
+                    found: Evidence::Token("Path expression".to_string()),
+                    context: Context::Parsing(format!(
+                        "Right-hand side of `=` must be a literal value (string/number/bool/null/object/array/@TABLE). NAS does not support reading/copying from another path (e.g. `a = b.c`). If you meant the literal string `b.c`, quote it: `a = \"b.c\"`. Offending line: `{}`.",
+                        code
+                    )),
+                    location: loc,
+                    source_line,
+                    current_context: Some(context_str),
+                };
+                trace.push(TraceEvent::Failure(violation.clone()));
+                violations.push(violation);
+                if atomic {
+                    return Err(NasError {
+                        violations: violations.clone(),
+                    });
+                }
+                continue;
+            }
+
             let violation = ConstraintViolation {
                 expected: Evidence::Operation("Valid Statement (Assignment or Block)".to_string()),
                 found: Evidence::Token("Invalid Sequence".to_string()),
@@ -283,7 +308,7 @@ fn execute_block<'a>(
                         Ok(_) => {
                             let new_val = fmt_val(get_path_val(state, &full_path));
                             let line = source
-                                .get_offset_line(stmt.span.start)
+                                .get_byte_line(stmt.span.start)
                                 .map(|(_, l, _)| l + 1)
                                 .unwrap_or(0);
                             let code = script_str
@@ -328,7 +353,7 @@ fn execute_block<'a>(
                 // (Only a warning; does not affect atomicity.)
                 if res.is_ok() {
                     let line = source
-                        .get_offset_line(stmt.span.start)
+                        .get_byte_line(stmt.span.start)
                         .map(|(_, l, _)| l + 1)
                         .unwrap_or(0);
                     warn_missing_required(
