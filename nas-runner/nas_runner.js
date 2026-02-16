@@ -312,7 +312,7 @@
                 await updateVariablesWith(existingChatVars => {
                     const newChatVars = existingChatVars || {};
 
-                    if (result.final_state && result.formatted_state) {
+                    if (result.final_state && typeof result.formatted_state === 'string') {
                         newChatVars.nas_output = result.formatted_state;
                     } else {
                         newChatVars.nas_output = JSON.stringify(lastState, null, 2);
@@ -333,7 +333,7 @@
                     } else {
                         newVars.__nas_state__ = lastState;
                     }
-                    newVars.nas_output = result.formatted_state || null;
+                    newVars.nas_output = typeof result.formatted_state === 'string' ? result.formatted_state : null;
                     newVars.nas_engine = result.engine || null;
                     newVars.nas_error = result.error || null;
                     newVars.nas_delta_output = result.diff || null;

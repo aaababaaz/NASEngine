@@ -1,5 +1,5 @@
 use nas_engine::{
-    create_report, execute, reporting::state_to_jsonc, version, ExecutionInput, State, Value,
+    create_report, execute, reporting::state_to_jsonc, toon::{ToonFormatter, ToonOptions}, version, ExecutionInput, State, Value,
 };
 use wasm_bindgen::prelude::*;
 
@@ -23,14 +23,42 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
 
     let report = create_report(&output, script);
 
-    let formatted_state = if let Some(state) = &output.final_state {
-        // Retrieve schema for formatting if available
+    let formatted_state = output.final_state.as_ref().map(|state| {
+        // Retrieve schema + settings for formatting if available.
         let full_json = state.to_full_json();
-        let schema = full_json.get("__nas__").and_then(|v| v.get("schema"));
-        Some(state_to_jsonc(&state.to_json(), schema, 0))
-    } else {
-        None
-    };
+        let nas = full_json.get("__nas__");
+        let schema = nas.and_then(|v| v.get("schema"));
+        let settings = nas.and_then(|v| v.get("settings"));
+        let report = settings.and_then(|s| s.get("report"));
+        let toon = settings.and_then(|s| s.get("toon"));
+
+        let output_format = report
+            .and_then(|r| r.get("format"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("jsonc");
+        let annotate = report
+            .and_then(|r| r.get("annotate"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let force_tabular_arrays = toon
+            .and_then(|t| t.get("force_tabular_arrays"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+
+        if output_format == "toon" {
+            ToonFormatter::format_with_schema_options(
+                &state.to_json(),
+                schema,
+                ToonOptions {
+                    annotate,
+                    force_tabular_arrays,
+                },
+            )
+        } else {
+            // Default JSONC
+            state_to_jsonc(&state.to_json(), schema, 0)
+        }
+    });
 
     // --- Step-by-step serialization for debugging ---
 
@@ -193,6 +221,27 @@ user.name = "Echo"
         assert!(
             result_value2["error"].is_object(),
             "Step 2 should produce a schema violation error."
+        );
+    }
+
+    #[test]
+    fn test_formatted_state_respects_report_format_toon() {
+        let script = r#"
+__nas__.settings.report.format = "toon"
+
+foo = 1
+"#;
+        let initial_state = "{}";
+        let result_json = execute_nas(script, initial_state);
+        let result_value: serde_json::Value = serde_json::from_str(&result_json).unwrap();
+
+        let formatted = result_value["formatted_state"]
+            .as_str()
+            .expect("formatted_state should be a string");
+        assert!(
+            formatted.contains("foo: 1"),
+            "expected TOON formatted state, got: {:?}",
+            formatted
         );
     }
 }

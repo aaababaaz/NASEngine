@@ -186,3 +186,34 @@ test('MESSAGE_EDITED replays forward to keep state chain consistent', async () =
     env.dispose();
   }
 });
+
+test('nas_output respects __nas__.settings.report.format = "toon"', async () => {
+  const env = createMockJsSlashRunnerEnv({
+    chatMessages: [
+      [
+        'hello',
+        '```nas',
+        '__nas__.settings.report.format = "toon"',
+        'foo = 1',
+        '```',
+      ].join('\n'),
+    ],
+  });
+
+  try {
+    await env.loadScriptFromFile(new URL('../dist/nas_runner.bundle.js', import.meta.url));
+
+    await env.emit(env.tavern_events.MESSAGE_RECEIVED, 0);
+
+    assert.equal(env.chat[0].data?.__nas_state__?.foo, 1.0);
+    assert.equal(env.chat_metadata.variables?.nas_error, null);
+
+    const out = env.chat_metadata.variables?.nas_output ?? '';
+    assert.ok(typeof out === 'string' && out.length > 0);
+    // TOON should look like `foo: 1` (no JSON braces).
+    assert.match(out, /\bfoo:\s*1(\.0+)?\b/);
+    assert.doesNotMatch(out, /^\s*\{/);
+  } finally {
+    env.dispose();
+  }
+});
