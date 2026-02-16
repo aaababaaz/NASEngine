@@ -23,7 +23,7 @@
 
 内部 Table 表示（v1.5 方向）：
 - **唯一表示：JSON array-of-objects（NoSQL 风格）**：`users = [{"id":1,"name":"Alice"}, ...]`
-- 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows）。
+- 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows；缺失 cell 输出为 `null` 以保持列对齐）。
 - **不兼容旧格式**：`{"__type":"table","fields","rows"}` 不再被引擎当作 table（它只是普通 object；不会被迁移/投影）。
   - 理由：该格式会引入 “table vs object” 的二义性（object 被追加任意 key 时语义崩坏），且与 schema 路径同构原则冲突。
   - v1.5 约定：table 的“类型声明”只通过 `__nas__.schema.<path>.__attr.type = "table"` 来表达（而不是靠数据里的 `__type` tag）。

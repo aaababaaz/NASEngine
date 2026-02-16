@@ -73,6 +73,28 @@ fn test_toon_formatter_table_prefers_schema_field_order() {
 }
 
 #[test]
+fn test_toon_formatter_table_schema_tabularizes_sparse_rows() {
+    let v = json!({
+        "npcs": [
+            {"id": 1},
+            {"name": "Bandit"}
+        ]
+    });
+    let schema = json!({
+        "npcs": {
+            "__attr": {
+                "type": "table",
+                "fields_order": ["id", "name"]
+            }
+        }
+    });
+
+    let output = ToonFormatter::format_with_schema(&v, Some(&schema));
+    let expected = "npcs[2]{id,name}:\n  1,null\n  null,Bandit";
+    assert_eq!(output, expected);
+}
+
+#[test]
 fn test_toon_formatter_array_inline() {
     let v = json!({ "list": [1, 2, 3] });
     let output = ToonFormatter::format(&v);

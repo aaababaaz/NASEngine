@@ -204,15 +204,14 @@ fn write_schema_comments(out: &mut String, schema: Option<&Value>, indent: &str)
 
 fn tabular_fields_for_object_array(arr: &[Value], schema: Option<&Value>) -> Option<Vec<String>> {
     let schema_order = schema_field_order(schema);
+    let schema_is_table = schema
+        .and_then(|s| s.get("__attr"))
+        .and_then(|a| a.get("type"))
+        .and_then(|t| t.as_str())
+        == Some("table");
 
     // Empty array: only tabularize when schema declares a table and provides a field order.
     if arr.is_empty() {
-        let schema_is_table = schema
-            .and_then(|s| s.get("__attr"))
-            .and_then(|a| a.get("type"))
-            .and_then(|t| t.as_str())
-            == Some("table");
-
         if schema_is_table {
             if let Some(fields) = schema_order.clone().filter(|v| !v.is_empty()) {
                 return Some(fields);
@@ -240,12 +239,20 @@ fn tabular_fields_for_object_array(arr: &[Value], schema: Option<&Value>) -> Opt
     }
 
     if fields.is_empty() {
+        if schema_is_table {
+            if let Some(fields) = schema_order.clone().filter(|v| !v.is_empty()) {
+                return Some(fields);
+            }
+        }
         return None;
     }
 
     // Avoid accidental "tabularization" for heterogeneous arrays-of-objects
     // where no key is common across all rows (e.g. [{"a":1},{"b":2}]).
-    if intersection.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+    //
+    // For schema-declared tables, we still prefer tabular output even if rows are sparse or
+    // disjoint (missing fields are rendered as `null` cells).
+    if !schema_is_table && intersection.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
         return None;
     }
 
