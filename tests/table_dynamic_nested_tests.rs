@@ -13,7 +13,11 @@ users[age>30].senior = true
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_none(), "Unexpected error: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Unexpected error: {:?}",
+        output.error
+    );
 
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
@@ -39,7 +43,11 @@ users[id=1].newcol = 1
         initial_state: State::new(),
     });
 
-    assert!(output.error.is_none(), "Unexpected error: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Unexpected error: {:?}",
+        output.error
+    );
 
     let warned = output.trace.iter().any(|e| {
         matches!(
@@ -61,19 +69,23 @@ mem[key="npc:guard"].meta.confidence = 0.9
         script: script.to_string(),
         initial_state: State::new(),
     });
-    assert!(output.error.is_none(), "Unexpected error: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Unexpected error: {:?}",
+        output.error
+    );
 
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
     let mem = json.get("mem").expect("mem missing");
     let rows = mem.as_array().expect("mem should be an array");
     let row0 = rows[0].as_object().expect("row0 not object");
-    let meta = row0.get("meta").and_then(|v| v.as_object()).expect("meta not object");
+    let meta = row0
+        .get("meta")
+        .and_then(|v| v.as_object())
+        .expect("meta not object");
     assert_eq!(meta.get("source").and_then(|v| v.as_str()), Some("dm"));
-    assert_eq!(
-        meta.get("confidence").and_then(|v| v.as_f64()),
-        Some(0.9)
-    );
+    assert_eq!(meta.get("confidence").and_then(|v| v.as_f64()), Some(0.9));
 }
 
 #[test]
@@ -87,7 +99,11 @@ npcs[id=1].loot[item="Potion"].qty += 1
         script: script.to_string(),
         initial_state: State::new(),
     });
-    assert!(output.error.is_none(), "Unexpected error: {:?}", output.error);
+    assert!(
+        output.error.is_none(),
+        "Unexpected error: {:?}",
+        output.error
+    );
 
     let state = output.final_state.expect("final_state should exist");
     let json = state.to_json();
@@ -97,7 +113,10 @@ npcs[id=1].loot[item="Potion"].qty += 1
     let loot = row0.get("loot").expect("loot missing");
     let loot_rows = loot.as_array().expect("loot should be an array");
     let potion_row = loot_rows[0].as_object().expect("potion row not object");
-    assert_eq!(potion_row.get("item").and_then(|v| v.as_str()), Some("Potion"));
+    assert_eq!(
+        potion_row.get("item").and_then(|v| v.as_str()),
+        Some("Potion")
+    );
     assert_eq!(potion_row.get("qty").and_then(|v| v.as_f64()), Some(3.0));
 }
 
@@ -132,5 +151,8 @@ x = 1
             TraceEvent::Warning(msg, _, _) if msg.contains("Table condition matched 0 rows")
         )
     });
-    assert!(warned, "Expected a warning for 0-match nested table operation");
+    assert!(
+        warned,
+        "Expected a warning for 0-match nested table operation"
+    );
 }

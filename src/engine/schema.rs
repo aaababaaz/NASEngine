@@ -3,9 +3,10 @@ use crate::error::{ConstraintViolation, Context, Evidence, NasError, SchemaType}
 use crate::value::Value;
 use ariadne::Source;
 use serde_json::Value as JsonValue;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
-use super::path::{get_path_val, path_to_string, seg_str, span_to_loc};
+use super::path::{get_path_val, path_to_string, seg_str, set_create_path, span_to_loc};
 use super::table::is_table;
 use super::{State, TraceEvent};
 
@@ -22,7 +23,8 @@ pub(super) fn is_security_violation(path: &[PathSegment]) -> bool {
             }
         }
     }
-    let is_schema = path.len() >= 2 && seg_str(&path[0]) == "__nas__" && seg_str(&path[1]) == "schema";
+    let is_schema =
+        path.len() >= 2 && seg_str(&path[0]) == "__nas__" && seg_str(&path[1]) == "schema";
     if !is_schema {
         for seg in path {
             if seg_str(seg) == "__attr" {
@@ -35,6 +37,15 @@ pub(super) fn is_security_violation(path: &[PathSegment]) -> bool {
 
 pub(super) fn is_schema_def(path: &[PathSegment]) -> bool {
     path.len() >= 2 && seg_str(&path[0]) == "__nas__" && seg_str(&path[1]) == "schema"
+}
+
+pub(super) fn schema_declares_table(state: &State, path: &[PathSegment]) -> bool {
+    get_schema_node(state, path)
+        .as_ref()
+        .and_then(|n| n.get("__attr"))
+        .and_then(|a| a.get("type"))
+        .and_then(|t| t.as_str())
+        == Some("table")
 }
 
 pub(super) fn validate_const(
@@ -52,8 +63,9 @@ pub(super) fn validate_const(
                     if constraint_has(constraint, "const") {
                         let is_parent_check = i < path.len() - 1;
                         let val_exists = get_path_val(state, sub_path).is_some();
-                        let is_conditional_update =
-                            sub_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
+                        let is_conditional_update = sub_path
+                            .iter()
+                            .any(|s| matches!(s, PathSegment::Condition(_)));
 
                         if is_parent_check || val_exists || is_conditional_update {
                             return Err(NasError::single(ConstraintViolation {
@@ -207,6 +219,93 @@ pub(super) fn warn_missing_required(
     );
 }
 
+pub(super) fn ensure_table_schema(
+    state: &mut State,
+    data_path: &[PathSegment],
+    fields: &[Cow<str>],
+    span: Span,
+    source: &Source<&str>,
+) -> Result<(), NasError> {
+    if fields.is_empty() {
+        return Ok(());
+    }
+
+    let existing = get_schema_node(state, data_path);
+    let existing_type = existing
+        .as_ref()
+        .and_then(|n| n.get("__attr"))
+        .and_then(|a| a.get("type"))
+        .and_then(|t| t.as_str());
+
+    // Never override an explicitly non-table type (let normal validation report the mismatch).
+    if let Some(t) = existing_type {
+        if t != "table" {
+            return Ok(());
+        }
+    } else {
+        let mut schema_path: Vec<PathSegment> = Vec::with_capacity(2 + data_path.len() + 2);
+        schema_path.push(PathSegment::Ident(Cow::Owned("__nas__".to_string())));
+        schema_path.push(PathSegment::Ident(Cow::Owned("schema".to_string())));
+        for seg in data_path {
+            match seg {
+                PathSegment::Index(i) => {
+                    schema_path.push(PathSegment::Ident(Cow::Owned(i.to_string())));
+                }
+                _ => schema_path.push(PathSegment::Ident(Cow::Owned(seg_str(seg)))),
+            }
+        }
+        schema_path.push(PathSegment::Ident(Cow::Owned("__attr".to_string())));
+        schema_path.push(PathSegment::Ident(Cow::Owned("type".to_string())));
+        set_create_path(
+            &mut state.0 .0,
+            &schema_path,
+            JsonValue::String("table".to_string()),
+            span,
+            source,
+        )?;
+    }
+
+    // Ensure fields_order if absent (use @TABLE header order).
+    let node = get_schema_node(state, data_path);
+    let has_fields_order = node
+        .as_ref()
+        .and_then(|n| n.get("__attr"))
+        .and_then(|a| a.get("fields_order"))
+        .and_then(|v| v.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+
+    if !has_fields_order {
+        let mut schema_path: Vec<PathSegment> = Vec::with_capacity(2 + data_path.len() + 2);
+        schema_path.push(PathSegment::Ident(Cow::Owned("__nas__".to_string())));
+        schema_path.push(PathSegment::Ident(Cow::Owned("schema".to_string())));
+        for seg in data_path {
+            match seg {
+                PathSegment::Index(i) => {
+                    schema_path.push(PathSegment::Ident(Cow::Owned(i.to_string())));
+                }
+                _ => schema_path.push(PathSegment::Ident(Cow::Owned(seg_str(seg)))),
+            }
+        }
+        schema_path.push(PathSegment::Ident(Cow::Owned("__attr".to_string())));
+        schema_path.push(PathSegment::Ident(Cow::Owned("fields_order".to_string())));
+
+        let arr = fields
+            .iter()
+            .map(|f| JsonValue::String(f.to_string()))
+            .collect::<Vec<_>>();
+        set_create_path(
+            &mut state.0 .0,
+            &schema_path,
+            JsonValue::Array(arr),
+            span,
+            source,
+        )?;
+    }
+
+    Ok(())
+}
+
 fn constraint_has(constraint: &str, needle: &str) -> bool {
     constraint
         .split(',')
@@ -265,7 +364,11 @@ fn child_key_to_path_segment<'a>(key: &str) -> PathSegment<'a> {
     }
 }
 
-fn has_existing_const_descendant(state: &State, base_path: &[PathSegment], schema_node: &JsonValue) -> bool {
+fn has_existing_const_descendant(
+    state: &State,
+    base_path: &[PathSegment],
+    schema_node: &JsonValue,
+) -> bool {
     // Look for any const-marked descendant node that already has a concrete value in state.
     fn rec(
         state: &State,
@@ -312,13 +415,10 @@ fn validate_recursive_value(
     match node_type(schema_node) {
         Some("table") => {
             // Table: validate each row's present fields against column schemas.
-            let rows: Vec<JsonValue> = if let Some(arr) = value.as_array() {
-                arr.clone()
-            } else if let Some(next) = super::table::legacy_table_to_array_of_objects(value) {
-                next.as_array().cloned().unwrap_or_default()
-            } else {
+            let Some(arr) = value.as_array() else {
                 return Ok(());
             };
+            let rows: Vec<JsonValue> = arr.clone();
 
             for row in rows {
                 let Some(obj) = row.as_object() else { continue };
@@ -395,7 +495,9 @@ fn warn_required_in_schema_node(
             }
             let mut missing = 0usize;
             for row_val in &rows {
-                let Some(row) = row_val.as_object() else { continue };
+                let Some(row) = row_val.as_object() else {
+                    continue;
+                };
                 match row.get(col) {
                     Some(v) if !v.is_null() => {}
                     _ => missing += 1,

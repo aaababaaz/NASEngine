@@ -8,7 +8,11 @@ fn git_stdout(args: &[&str]) -> Option<String> {
         return None;
     }
     let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 fn git_dirty() -> Option<bool> {
@@ -43,7 +47,8 @@ fn main() {
     }
 
     let sha = git_stdout(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into());
-    let describe = git_stdout(&["describe", "--tags", "--dirty", "--always"]).unwrap_or_else(|| sha.clone());
+    let describe =
+        git_stdout(&["describe", "--tags", "--dirty", "--always"]).unwrap_or_else(|| sha.clone());
     let dirty = git_dirty().unwrap_or(false);
 
     println!("cargo:rustc-env=NAS_ENGINE_GIT_SHA={}", sha);
@@ -53,4 +58,3 @@ fn main() {
         if dirty { "true" } else { "false" }
     );
 }
-

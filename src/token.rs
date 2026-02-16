@@ -43,6 +43,8 @@ pub enum Token<'a> {
     RBracket,
     LBrace,
     RBrace,
+    LParen,
+    RParen,
 
     // Keywords
     AtTable, // @TABLE
@@ -87,6 +89,8 @@ impl<'a> fmt::Display for Token<'a> {
             Token::RBracket => write!(f, "]"),
             Token::LBrace => write!(f, "{{"),
             Token::RBrace => write!(f, "}}"),
+            Token::LParen => write!(f, "("),
+            Token::RParen => write!(f, ")"),
             Token::AtTable => write!(f, "@TABLE"),
             Token::Newline => write!(f, "\\n"),
             Token::Indent(n) => write!(f, "<INDENT {}>", n),

@@ -49,4 +49,3 @@ users = @TABLE{name, age}: [Alice, "old"]
     assert!(out.error.is_some());
     assert!(out.error.unwrap().to_string().contains("Type Check"));
 }
-

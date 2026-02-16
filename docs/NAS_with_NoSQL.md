@@ -1,8 +1,8 @@
-# NAS Table 类型与 NoSQL 条件路径扩展提案（正式版）
+# NAS Table 类型与 NoSQL 条件路径扩展（v1.5 对齐）
 
-**版本**: v1.0  
-**日期**: 2026-01-19  
-**状态**: Draft
+**版本**: v1.5  
+**日期**: 2026-02-16  
+**状态**: Implemented（nas_engine）
 
 ---
 
@@ -68,6 +68,9 @@ users[2].status = "active"
 
 **规则**：
 - `@TABLE` 关键字标识 Table 类型
+- `@TABLE` 会把表存储为**对象数组**（array-of-objects），并在 schema 缺失时确保：
+  - `__nas__.schema.<path>.__attr.type = "table"`
+  - `__nas__.schema.<path>.__attr.fields_order = [...]`（取自 `{...}` 字段顺序；不会覆盖已有显式定义）
 - `{field1,field2,...}` 声明字段列表（逗号分隔）
 - `: [...]` 包裹所有行数据
 - 每行用 `;` 分隔
@@ -155,19 +158,19 @@ data = @TABLE{id,name,desc}: [1,Item,"A sword, very sharp"; 2,Tool,"Multi-purpos
 #### Schema 定义（Unicode 字段）
 
 ```nas
-__nas__.schema.用户表.__attr:
-  type = "table"
-  fields:
-    用户ID.__attr:
-      type = "number"
-      constraint = "required"
-    姓名.__attr:
-      type = "string"
-      constraint = "required"
-    年龄.__attr:
-      type = "number"
-    部门.__attr:
-      type = "string"
+__nas__.schema.用户表:
+  __attr:
+    type = "table"
+    fields_order = ["用户ID","姓名","年龄","部门"]
+
+  用户ID.__attr:
+    type = "number"
+    constraint = "required"
+  姓名.__attr:
+    type = "string"
+    constraint = "required"
+  年龄.__attr.type = "number"
+  部门.__attr.type = "string"
 ```
 
 ### 3.4 类型灵活性
@@ -189,19 +192,22 @@ complex = @TABLE{id,name,tags,meta}: [1,Item1,[tag1,tag2],{"key":"val"}; 2,Item2
 ### 4.1 语法
 
 ```
-<path>[<condition>].<field> <op> <value>
-<path>[<condition>] <op> <value>
+<table_path>[<condition>] = null
+<table_path>[<condition>].<col_path> <op> <value>
 ```
 
 **条件表达式**：
 ```
-<field> <comparison_op> <value>
+<field_path> <comparison_op> <value>
 <condition> AND <condition>
 <condition> OR <condition>
+<condition> && <condition>
+<condition> || <condition>
+(<condition>)
 ```
 
 **比较操作符**：
-- `=` : 等于
+- `=` / `==` : 等于
 - `!=` : 不等于
 - `>` : 大于
 - `<` : 小于
@@ -209,10 +215,20 @@ complex = @TABLE{id,name,tags,meta}: [1,Item1,[tag1,tag2],{"key":"val"}; 2,Item2
 - `<=` : 小于等于
 
 **逻辑操作符**：
-- `AND` : 逻辑与
-- `OR` : 逻辑或
-- 优先级：比较操作符 > AND > OR
-- 括号：支持 `(condition)` 改变优先级（可选扩展）
+- `AND` / `&&` : 逻辑与
+- `OR` / `||` : 逻辑或
+- 优先级：比较操作符 > AND/&& > OR/||
+- 括号：支持 `(condition)` 改变优先级
+
+**字段路径（`<field_path>`）**：
+- 允许深字段：`meta.confidence > 0.8`
+- 字段名支持 Unicode（如 `状态🔥 = "active"`）
+- 如果字段名包含保留词/特殊字符，建议用引号：`"OR" = 1`
+
+**`<col_path>`（深链式更新）**：
+- `<col_path>` 的第一段必须是列名（field）
+- 其后允许任意 NAS 路径段（`.a.b[0]...`），表示对 cell 内部结构的深链式更新
+- 同一路径中允许出现多段 `[...]`：每一段 `[...]` 只作用于“当前那一层 table”（确定性，左到右）
 
 ### 4.2 示例
 
@@ -246,18 +262,27 @@ items[quantity<10].restock_needed = true
 
 ## 5. 操作语义
 
+**前置条件（Table 识别）**：
+- 条件路径只对 “table” 生效
+- `[]` 在语义上是**歧义**的（array vs table）：空数组默认是普通 array；只有 schema 声明 `type="table"` 时才当作空表处理
+- 非空对象数组（`[{"id":1}, ...]`）可被实现当作 table 推断，但推荐仍用 schema 固化意图
+
 ### 5.1 条件匹配更新
 
 ```nas
-path[condition].<field> = <value>
+table[condition].<col_path> = <value>
 ```
 
 **执行逻辑**：
 1. 遍历 Table 的所有行
 2. 对每行求值 `condition`
-3. 对所有匹配行，更新 `<field>` 为 `<value>`
-4. 如果没有匹配行，操作无效（不报错）
-5. 如果字段不存在，创建该字段（动态添加列）
+3. 对所有匹配行，更新 `<col_path>` 为 `<value>`
+4. 如果没有匹配行：写入 trace 的 Warning，并视为 no-op（不触发校验错误）
+5. 如果列不存在：创建该列（动态添加列；可选 trace Warning 见 `__nas__.settings.table.warn_dynamic_column`）
+6. 深链式更新遵循“严格 create-or-update”：
+   - 中间路径不存在/为 null：允许创建所需容器（object/array）
+   - 中间路径已存在且类型冲突（例如标量→object）：报错（避免 `a.b = 2` 后又写 `a.b.c = 3`）
+   - 直接覆盖是允许的（例如 `a.b = []`）
 
 **示例**：
 ```nas
@@ -313,10 +338,12 @@ path += [<value1>,<value2>,...]
 ```
 
 **执行逻辑**：
-1. 值数组必须匹配字段数量
-2. 添加为新行（追加到末尾）
-3. 验证字段类型（如果有 schema）
-4. 如果类型不匹配，报错
+1. 对 Table 执行行追加（追加到末尾）
+2. 行可用两种形式：
+   - `+= [v1,v2,...]`：按字段顺序映射成对象行（字段顺序见 §6.2）
+   - `+= {"id": 1, "name": "Guard"}`：直接追加对象行（缺失字段视为未提供）
+3. 如有 schema，对写入的列做类型/约束验证；不匹配则报错
+4. 若字段顺序未知（例如空表且没有 `fields_order`/`@TABLE{...}`），`+= [..]` 会报错
 
 **示例**：
 ```nas
@@ -333,11 +360,12 @@ items += [5,Helmet,2,79.99]
 - 布尔比较：`true > false`
 - null 比较：`null` 只等于 `null`
 - 类型不匹配：条件为 false（不报错）
+- **缺失字段**：缺失字段不会被当作 `null`；任何比较都为 false（避免 `field = null` 意外匹配缺失字段）
 
 **逻辑操作符**：
-- `AND`：两个条件都为 true
-- `OR`：至少一个条件为 true
-- 短路求值：`AND` 左侧为 false 时不求值右侧；`OR` 左侧为 true 时不求值右侧
+- `AND` / `&&`：两个条件都为 true
+- `OR` / `||`：至少一个条件为 true
+- 短路求值：`AND/&&` 左侧为 false 时不求值右侧；`OR/||` 左侧为 true 时不求值右侧
 
 ---
 
@@ -347,49 +375,53 @@ items += [5,Helmet,2,79.99]
 
 **使用嵌套上下文块**：
 ```nas
-__nas__.schema.npcs.__attr:
-  type = "table"
-  fields:
-    id.__attr:
-      type = "number"
-      constraint = "required"
-    name.__attr:
-      type = "string"
-      constraint = "required"
-    hp.__attr:
-      type = "number"
-    level.__attr:
-      type = "number"
-    faction.__attr:
-      type = "string"
+__nas__.schema.npcs:
+  __attr:
+    type = "table"
+    fields_order = ["id","name","hp","level","faction"]
+
+  id.__attr:
+    type = "number"
+    constraint = "required"
+  name.__attr:
+    type = "string"
+    constraint = "required"
+  hp.__attr.type = "number"
+  level.__attr.type = "number"
+  faction.__attr.type = "string"
 ```
 
 **字段类型可以是任何 NAS 类型**：
 ```nas
-__nas__.schema.complex_table.__attr:
-  type = "table"
-  fields:
-    id.__attr:
-      type = "number"
-    tags.__attr:
-      type = "array"
-    meta.__attr:
-      type = "object"
-    nested_table.__attr:
+__nas__.schema.complex_table:
+  __attr:
+    type = "table"
+    fields_order = ["id","tags","meta","nested_table"]
+
+  id.__attr.type = "number"
+  tags.__attr.type = "array"
+  meta.__attr.type = "object"
+
+  nested_table:
+    __attr:
       type = "table"
-      fields:
-        sub_id.__attr:
-          type = "number"
-        sub_name.__attr:
-          type = "string"
+      fields_order = ["sub_id","sub_name"]
+
+    sub_id.__attr.type = "number"
+    sub_name.__attr.type = "string"
 ```
 
 ### 6.2 验证规则
 
 **Table 级别**：
 - 类型必须是 `"table"`
-- 字段定义在 `__attr.fields` 下
+- Table 的“表”身份来自 schema：`__nas__.schema.<path>.__attr.type = "table"`
 - 字段定义是可选的（无定义 = 动态字段）
+- 空数组 `[]` 默认视为普通 array；需要 schema `type="table"` 才能作为空表参与条件操作与 `+= [..]`
+- 字段顺序（用于 `+= [..]` 与 TOON 输出）优先级：
+  1) `__nas__.schema.<path>.__attr.fields_order`
+  2) `__nas__.schema.<path>.__attr.fields` 的 key 顺序（兼容写法）
+  3) 现有行的 key 先后顺序（first-seen）
 
 **字段级别**：
 - 每个字段可以有类型约束（`type`）
@@ -401,6 +433,7 @@ __nas__.schema.complex_table.__attr:
 - 更新字段时验证类型
 - 条件操作时验证目标字段
 - 动态添加字段时，如果无 schema 定义，允许任意类型
+- `@TABLE{...}` 会在 schema 中“确保”该路径是 table，并在缺失时写入 `fields_order`（不会覆盖已有显式 schema）
 
 ---
 
@@ -583,24 +616,27 @@ fn parse_comparison() -> Result<ConditionExpr, ParseError> {
 
 **条件求值**：
 ```rust
+use std::collections::HashMap;
+
+type Row = HashMap<String, Value>; // row = object
+type Table = Vec<Row>;             // table = array-of-objects
+
 fn eval_condition(
     cond: &ConditionExpr,
-    row: &[Value],
-    fields: &[String]
+    row: &Row
 ) -> bool {
     match cond {
         ConditionExpr::Comparison { field, op, value } => {
-            let idx = match fields.iter().position(|f| f == field) {
-                Some(i) => i,
-                None => return false, // 字段不存在，条件为 false
+            let Some(left) = row.get(field) else {
+                return false; // 字段不存在，条件为 false
             };
-            compare(&row[idx], op, value)
+            compare(left, op, value)
         }
         ConditionExpr::And(left, right) => {
-            eval_condition(left, row, fields) && eval_condition(right, row, fields)
+            eval_condition(left, row) && eval_condition(right, row)
         }
         ConditionExpr::Or(left, right) => {
-            eval_condition(left, row, fields) || eval_condition(right, row, fields)
+            eval_condition(left, row) || eval_condition(right, row)
         }
     }
 }
@@ -653,25 +689,16 @@ fn execute_condition_update(
     field: &str,
     value: &Value
 ) -> Result<(), NasError> {
-    let field_idx = match table.fields.iter().position(|f| f == field) {
-        Some(i) => i,
-        None => {
-            // 字段不存在，动态添加
-            table.fields.push(field.to_string());
-            let new_idx = table.fields.len() - 1;
-            for row in &mut table.rows {
-                row.resize(table.fields.len(), Value::Null);
+    for row in table.iter_mut() {
+        if eval_condition(cond, row) {
+            // value = null -> remove the key; otherwise set/update (dynamic columns allowed)
+            if matches!(value, Value::Null) {
+                row.remove(field);
+            } else {
+                row.insert(field.to_string(), value.clone());
             }
-            new_idx
-        }
-    };
-    
-    for row in &mut table.rows {
-        if eval_condition(cond, row, &table.fields) {
-            row[field_idx] = value.clone();
         }
     }
-    
     Ok(())
 }
 
@@ -679,7 +706,7 @@ fn execute_condition_delete(
     table: &mut Table,
     cond: &ConditionExpr
 ) -> Result<(), NasError> {
-    table.rows.retain(|row| !eval_condition(cond, row, &table.fields));
+    table.retain(|row| !eval_condition(cond, row));
     Ok(())
 }
 ```
@@ -688,30 +715,15 @@ fn execute_condition_delete(
 
 ## 9. JSONC 输出
 
-### 9.1 内部表示
+### 9.1 状态表示（v1.5）
 
 ```jsonc
 {
-  "npcs": {
-    // NPC 表 | type: table
-    // 字段: id (number), name (string), hp (number), level (number), faction (string)
-    "__type": "table",
-    "fields": ["id", "name", "hp", "level", "faction"],
-    "rows": [
-      [1, "Guard", 100, 5, "friendly"],
-      [2, "Bandit", 80, 3, "hostile"],
-      [3, "Merchant", 50, 1, "neutral"]
-    ]
-  }
-}
-```
-
-### 9.2 转换为标准数组（可选）
-
-实现可以提供选项，将 Table 转换为标准的对象数组：
-
-```jsonc
-{
+  "__nas__": {
+    "schema": {
+      "npcs": { "__attr": { "type": "table", "fields_order": ["id","name","hp","level","faction"] } }
+    }
+  },
   "npcs": [
     {"id": 1, "name": "Guard", "hp": 100, "level": 5, "faction": "friendly"},
     {"id": 2, "name": "Bandit", "hp": 80, "level": 3, "faction": "hostile"},
@@ -719,6 +731,15 @@ fn execute_condition_delete(
   ]
 }
 ```
+
+**关键点**：
+- Table 不使用数据标签（如 `__type`）来区分；避免 table/object 歧义
+- `{"__type":"table","fields","rows"}` 在 v1.5 中只是普通 object（不按 table 解释）
+
+### 9.2 字段顺序（`fields_order`）
+
+- `@TABLE{id,name,hp}: [...]` 会在 schema 中自动写入 `fields_order = ["id","name","hp"]`（若缺失）
+- 当输出 TOON 或执行 `+= [v1,v2,...]` 时，会优先使用 `fields_order` 来稳定列顺序
 
 ---
 
@@ -730,6 +751,7 @@ fn execute_condition_delete(
 - 现有的对象语法不受影响
 - Table 是新增的值类型
 - 条件路径是路径语法的扩展，不影响现有路径解析
+- v1.5 不再把 `{"__type":"table","fields","rows"}` 当作 Table（它只是普通 object）
 
 ### 10.2 混合使用
 
@@ -849,7 +871,7 @@ users_array = users  // 可能自动转换为对象数组
 
 - **类型不匹配**：添加行时值类型与 schema 不符
 - **约束违反**：违反 required/const 约束
-- **字段不存在**：条件表达式引用不存在的字段（不报错，条件为 false）
+- **字段不存在**：条件表达式引用的字段路径在当前 Table 的任何行中都不存在（报错，避免 typo 导致意外批量更新）
 - **操作符类型错误**：对非数值字段使用 `+=`/`-=`
 
 ### 13.3 错误报告格式
@@ -871,15 +893,10 @@ Error: Type mismatch
 
 === Current State ===
 {
-  "npcs": {
-    // NPC 表 | type: table
-    "__type": "table",
-    "fields": ["id", "name", "hp"],
-    "rows": [
-      [1, "Guard", 100],
-      [2, "Bandit", 80]
-    ]
-  }
+  "npcs": [
+    {"id": 1, "name": "Guard", "hp": 100},
+    {"id": 2, "name": "Bandit", "hp": 80}
+  ]
 }
 ```
 
@@ -957,24 +974,29 @@ Error: Type mismatch
 
 ```nas
 // 定义 Schema
-__nas__.schema.game.__attr:
-  type = "object"
-  fields:
-    npcs.__attr:
+__nas__.schema.game:
+  __attr.type = "object"
+
+  npcs:
+    __attr:
       type = "table"
-      fields:
-        id.__attr.type = "number"
-        name.__attr.type = "string"
-        hp.__attr.type = "number"
-        level.__attr.type = "number"
-        faction.__attr.type = "string"
-    items.__attr:
+      fields_order = ["id","name","hp","level","faction"]
+
+    id.__attr.type = "number"
+    name.__attr.type = "string"
+    hp.__attr.type = "number"
+    level.__attr.type = "number"
+    faction.__attr.type = "string"
+
+  items:
+    __attr:
       type = "table"
-      fields:
-        id.__attr.type = "number"
-        name.__attr.type = "string"
-        quantity.__attr.type = "number"
-        price.__attr.type = "number"
+      fields_order = ["id","name","quantity","price"]
+
+    id.__attr.type = "number"
+    name.__attr.type = "string"
+    quantity.__attr.type = "number"
+    price.__attr.type = "number"
 
 // 初始化游戏状态
 game.npcs = @TABLE{id,name,hp,level,faction}: [1,Guard,100,5,friendly; 2,Bandit,80,3,hostile; 3,Merchant,50,1,neutral;]
@@ -1029,16 +1051,18 @@ path += [v1,v2,...]
 
 **比较操作符**：`=`, `!=`, `>`, `<`, `>=`, `<=`
 
-**逻辑操作符**：`AND`, `OR`
+**逻辑操作符**：`AND`, `OR`, `&&`, `||`
 
 **Schema 定义**：
 ```nas
-__nas__.schema.path.__attr:
-  type = "table"
-  fields:
-    field1.__attr:
-      type = "number"
-      constraint = "required"
+__nas__.schema.path:
+  __attr:
+    type = "table"
+    fields_order = ["field1"]
+
+  field1.__attr:
+    type = "number"
+    constraint = "required"
 ```
 
 ---

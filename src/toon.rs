@@ -12,6 +12,10 @@ impl ToonFormatter {
         Self::format_with_options(val, None, false)
     }
 
+    pub fn format_with_schema(val: &Value, schema_root: Option<&Value>) -> String {
+        Self::format_with_options(val, schema_root, false)
+    }
+
     pub fn format_annotated(val: &Value, schema_root: Option<&Value>) -> String {
         Self::format_with_options(val, schema_root, true)
     }
@@ -45,14 +49,6 @@ fn format_recursive(
         }
     }
 
-    // Check for internal Table representation
-    if let Some(obj) = val.as_object() {
-        if obj.get("__type").and_then(|t| t.as_str()) == Some("table") {
-            format_table(out, obj, depth, key);
-            return;
-        }
-    }
-
     match val {
         Value::Object(map) => {
             if let Some(k) = key {
@@ -78,7 +74,7 @@ fn format_recursive(
             }
         }
         Value::Array(arr) => {
-            if let Some(fields) = tabular_fields_for_object_array(arr) {
+            if let Some(fields) = tabular_fields_for_object_array(arr, schema) {
                 format_object_array_tabular(out, arr, &fields, depth, key);
                 return;
             }
@@ -114,7 +110,14 @@ fn format_recursive(
                             if let Some((first_k, first_v)) = iter.next() {
                                 // Print first field inline: "key: val" or "key:"
                                 let mut temp = String::new();
-                                format_recursive(&mut temp, first_v, None, 0, Some(first_k), annotate);
+                                format_recursive(
+                                    &mut temp,
+                                    first_v,
+                                    None,
+                                    0,
+                                    Some(first_k),
+                                    annotate,
+                                );
                                 write!(out, "{}", temp).unwrap();
 
                                 // Print remaining fields indented
@@ -199,8 +202,22 @@ fn write_schema_comments(out: &mut String, schema: Option<&Value>, indent: &str)
     }
 }
 
-fn tabular_fields_for_object_array(arr: &[Value]) -> Option<Vec<String>> {
+fn tabular_fields_for_object_array(arr: &[Value], schema: Option<&Value>) -> Option<Vec<String>> {
+    let schema_order = schema_field_order(schema);
+
+    // Empty array: only tabularize when schema declares a table and provides a field order.
     if arr.is_empty() {
+        let schema_is_table = schema
+            .and_then(|s| s.get("__attr"))
+            .and_then(|a| a.get("type"))
+            .and_then(|t| t.as_str())
+            == Some("table");
+
+        if schema_is_table {
+            if let Some(fields) = schema_order.clone().filter(|v| !v.is_empty()) {
+                return Some(fields);
+            }
+        }
         return None;
     }
 
@@ -244,7 +261,71 @@ fn tabular_fields_for_object_array(arr: &[Value]) -> Option<Vec<String>> {
         }
     }
 
-    Some(fields)
+    Some(merge_field_order(schema_order, fields))
+}
+
+fn schema_field_order(schema: Option<&Value>) -> Option<Vec<String>> {
+    let node = schema?;
+    let attr = node.get("__attr");
+
+    if let Some(arr) = attr
+        .and_then(|a| a.get("fields_order"))
+        .and_then(|v| v.as_array())
+    {
+        let out: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+
+    if let Some(obj) = attr
+        .and_then(|a| a.get("fields"))
+        .and_then(|v| v.as_object())
+    {
+        let out: Vec<String> = obj.keys().cloned().collect();
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+
+    // Canonical A: columns are direct children under the table node.
+    if let Some(obj) = node.as_object() {
+        let out: Vec<String> = obj
+            .keys()
+            .filter(|k| k.as_str() != "__attr")
+            .cloned()
+            .collect();
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+
+    None
+}
+
+fn merge_field_order(schema_order: Option<Vec<String>>, data_order: Vec<String>) -> Vec<String> {
+    let Some(schema_fields) = schema_order else {
+        return data_order;
+    };
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    for f in schema_fields {
+        if seen.insert(f.clone()) {
+            out.push(f);
+        }
+    }
+    for f in data_order {
+        if seen.insert(f.clone()) {
+            out.push(f);
+        }
+    }
+
+    out
 }
 
 fn format_object_array_tabular(
@@ -265,47 +346,14 @@ fn format_object_array_tabular(
 
     let row_indent = "  ".repeat(depth + 1);
     for item in arr {
-        let obj = item.as_object().expect("checked by tabular_fields_for_object_array");
+        let obj = item
+            .as_object()
+            .expect("checked by tabular_fields_for_object_array");
         let vals: Vec<String> = fields
             .iter()
             .map(|f| format_prim(obj.get(f).unwrap_or(&Value::Null)))
             .collect();
         writeln!(out, "{}{}", row_indent, vals.join(",")).unwrap();
-    }
-}
-
-fn format_table(
-    out: &mut String,
-    obj: &serde_json::Map<String, Value>,
-    depth: usize,
-    key: Option<&str>,
-) {
-    let indent = "  ".repeat(depth);
-    let fields_val = obj.get("fields").and_then(|v| v.as_array());
-    let rows_val = obj.get("rows").and_then(|v| v.as_array());
-
-    if let (Some(fields_arr), Some(rows_arr)) = (fields_val, rows_val) {
-        let fields: Vec<String> = fields_arr
-            .iter()
-            .map(|v| v.as_str().unwrap_or("").to_string())
-            .collect();
-        let rows_len = rows_arr.len();
-        let fields_str = fields.join(",");
-
-        if let Some(k) = key {
-            // key[N]{f1,f2}:
-            writeln!(out, "{}{}[{}]{{{}}}:", indent, k, rows_len, fields_str).unwrap();
-        } else {
-            writeln!(out, "{}[{}]{{{}}}:", indent, rows_len, fields_str).unwrap();
-        }
-
-        let row_indent = "  ".repeat(depth + 1);
-        for row in rows_arr {
-            if let Some(arr) = row.as_array() {
-                let vals: Vec<String> = arr.iter().map(format_prim).collect();
-                writeln!(out, "{}{}", row_indent, vals.join(",")).unwrap();
-            }
-        }
     }
 }
 

@@ -349,6 +349,12 @@ config.value = 20"#;
     };
 
     let output = execute(input);
+    let state = output.final_state.expect("final_state should exist");
+    let full = state.to_full_json();
+    assert_eq!(
+        full["__nas__"]["schema"]["config"]["value"]["__attr"]["constraint"], "required,const",
+        "schema constraint should update immediately"
+    );
     assert!(
         output.error.is_some(),
         "Should fail due to const constraint"

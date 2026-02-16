@@ -114,6 +114,27 @@ fn test_add_assign_array_push() {
 }
 
 #[test]
+fn test_add_assign_empty_array_push() {
+    let state = State::new();
+    let out = execute(ExecutionInput {
+        script: "list = []\nlist += 1".to_string(),
+        initial_state: state,
+    });
+    assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
+    let arr = out
+        .final_state
+        .unwrap()
+        .0
+        .get("list")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0].as_f64(), Some(1.0));
+}
+
+#[test]
 fn test_sub_assign_array_remove() {
     let state = State::new();
     let out1 = execute(ExecutionInput {

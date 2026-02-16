@@ -1,5 +1,6 @@
 use nas_engine::ast::{ComparisonOp, ConditionExpr, PathSegment, Statement, Value};
 use nas_engine::engine::{execute, ExecutionInput, State};
+use nas_engine::error::Context;
 use nas_engine::lexer::{lex, Token};
 use nas_engine::parser::parse;
 use pretty_assertions::assert_eq;
@@ -108,6 +109,121 @@ fn test_parser_complex_condition() {
 }
 
 #[test]
+fn test_lexer_condition_symbol_ops() {
+    let script = r#"users[age > 18 && status = "active" || vip = true] = null"#;
+
+    let expected_tokens = vec![
+        Token::Ident("users".to_string().into()),
+        Token::LBracket,
+        Token::Ident("age".to_string().into()),
+        Token::Gt,
+        Token::Num("18".to_string()),
+        Token::Ident("&&".to_string().into()),
+        Token::Ident("status".to_string().into()),
+        Token::Assign,
+        Token::Str("active".to_string().into()),
+        Token::Ident("||".to_string().into()),
+        Token::Ident("vip".to_string().into()),
+        Token::Assign,
+        Token::Bool(true),
+        Token::RBracket,
+        Token::Assign,
+        Token::Null,
+        Token::Newline,
+        Token::Eof,
+    ];
+
+    let tokens = lex(script).unwrap();
+    let actual_tokens: Vec<Token> = tokens.into_iter().map(|(t, _)| t).collect();
+
+    assert_eq!(actual_tokens, expected_tokens);
+}
+
+#[test]
+fn test_parser_condition_symbol_ops_precedence() {
+    let script = "path[a=1 && b=2 || c=3] = null";
+    let stmts = parse(script).expect("Parsing failed");
+    match &stmts[0].value {
+        Statement::Assignment { path, .. } => {
+            let seg = &path.value.segments[1].value;
+            if let PathSegment::Condition(expr) = seg {
+                match expr {
+                    ConditionExpr::Or(left_box, right_box) => {
+                        match &**right_box {
+                            ConditionExpr::Comparison { field, .. } => assert_eq!(field, "c"),
+                            _ => panic!(),
+                        }
+                        match &**left_box {
+                            ConditionExpr::And(l, r) => {
+                                match &**l {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "a")
+                                    }
+                                    _ => panic!(),
+                                }
+                                match &**r {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "b")
+                                    }
+                                    _ => panic!(),
+                                }
+                            }
+                            _ => panic!(),
+                        }
+                    }
+                    _ => panic!(),
+                }
+            } else {
+                panic!()
+            }
+        }
+        _ => panic!(),
+    }
+}
+
+#[test]
+fn test_parser_condition_parentheses_precedence() {
+    let script = "path[(a=1 OR b=2) AND c=3] = null";
+    let stmts = parse(script).expect("Parsing failed");
+    match &stmts[0].value {
+        Statement::Assignment { path, .. } => {
+            let seg = &path.value.segments[1].value;
+            if let PathSegment::Condition(expr) = seg {
+                match expr {
+                    ConditionExpr::And(left_box, right_box) => {
+                        match &**right_box {
+                            ConditionExpr::Comparison { field, .. } => assert_eq!(field, "c"),
+                            _ => panic!(),
+                        }
+                        match &**left_box {
+                            ConditionExpr::Or(l, r) => {
+                                match &**l {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "a")
+                                    }
+                                    _ => panic!(),
+                                }
+                                match &**r {
+                                    ConditionExpr::Comparison { field, .. } => {
+                                        assert_eq!(field, "b")
+                                    }
+                                    _ => panic!(),
+                                }
+                            }
+                            _ => panic!(),
+                        }
+                    }
+                    _ => panic!(),
+                }
+            } else {
+                panic!()
+            }
+        }
+        _ => panic!(),
+    }
+}
+
+#[test]
 fn test_execution_table_update_condition() {
     let setup_script = "users = @TABLE{id, name, age}: [1, Alice, 20; 2, Bob, 15]";
     let initial_state = State::new();
@@ -162,6 +278,128 @@ fn test_execution_complex_condition() {
     assert_eq!(rows[1]["id"], json!(2.0));
     // Row 3: 15, active -> no match
     assert_eq!(rows[2]["id"], json!(3.0));
+}
+
+#[test]
+fn test_execution_condition_symbol_ops_precedence() {
+    let setup_script = "t = @TABLE{a, b, c}: [1, 2, 0; 1, 0, 3; 0, 2, 0]";
+    let setup_out = execute(ExecutionInput {
+        script: setup_script.to_string(),
+        initial_state: State::new(),
+    });
+    assert!(setup_out.error.is_none());
+
+    let script = "t[a=1 && b=2 || c=3].flag = true";
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: setup_out.final_state.unwrap(),
+    });
+    assert!(out.error.is_none());
+
+    let json = out.final_state.unwrap().to_json();
+    let rows = json.get("t").unwrap().as_array().unwrap();
+
+    let row0 = rows[0].as_object().unwrap();
+    let row1 = rows[1].as_object().unwrap();
+    let row2 = rows[2].as_object().unwrap();
+
+    assert_eq!(row0.get("flag"), Some(&json!(true)));
+    assert_eq!(row1.get("flag"), Some(&json!(true)));
+    assert_eq!(row2.get("flag"), None);
+}
+
+#[test]
+fn test_execution_condition_parentheses_precedence() {
+    let setup_script = "t = @TABLE{a, b, c}: [1, 0, 3; 0, 2, 3; 1, 2, 0]";
+    let setup_out = execute(ExecutionInput {
+        script: setup_script.to_string(),
+        initial_state: State::new(),
+    });
+    assert!(setup_out.error.is_none());
+
+    let script = "t[(a=1 OR b=2) AND c=3].hit = true";
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: setup_out.final_state.unwrap(),
+    });
+    assert!(out.error.is_none());
+
+    let json = out.final_state.unwrap().to_json();
+    let rows = json.get("t").unwrap().as_array().unwrap();
+
+    let row0 = rows[0].as_object().unwrap();
+    let row1 = rows[1].as_object().unwrap();
+    let row2 = rows[2].as_object().unwrap();
+
+    assert_eq!(row0.get("hit"), Some(&json!(true)));
+    assert_eq!(row1.get("hit"), Some(&json!(true)));
+    assert_eq!(row2.get("hit"), None);
+}
+
+#[test]
+fn test_execution_condition_unicode_field() {
+    let setup_script = "t = @TABLE{状态🔥, id}: [active, 1; inactive, 2]";
+    let setup_out = execute(ExecutionInput {
+        script: setup_script.to_string(),
+        initial_state: State::new(),
+    });
+    assert!(setup_out.error.is_none());
+
+    let script = "t[状态🔥 = \"active\"].flag = true";
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: setup_out.final_state.unwrap(),
+    });
+    assert!(out.error.is_none());
+
+    let json = out.final_state.unwrap().to_json();
+    let rows = json.get("t").unwrap().as_array().unwrap();
+    assert_eq!(rows[0].as_object().unwrap().get("flag"), Some(&json!(true)));
+    assert_eq!(rows[1].as_object().unwrap().get("flag"), None);
+}
+
+#[test]
+fn test_execution_condition_dotted_field_path() {
+    let setup_script =
+        r#"mem = @TABLE{key, meta}: ["a", {"confidence": 0.9}; "b", {"confidence": 0.2}]"#;
+    let setup_out = execute(ExecutionInput {
+        script: setup_script.to_string(),
+        initial_state: State::new(),
+    });
+    assert!(setup_out.error.is_none());
+
+    let script = "mem[meta.confidence > 0.5].ok = true";
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: setup_out.final_state.unwrap(),
+    });
+    assert!(out.error.is_none());
+
+    let json = out.final_state.unwrap().to_json();
+    let rows = json.get("mem").unwrap().as_array().unwrap();
+    assert_eq!(rows[0].as_object().unwrap().get("ok"), Some(&json!(true)));
+    assert_eq!(rows[1].as_object().unwrap().get("ok"), None);
+}
+
+#[test]
+fn test_execution_unknown_condition_field_errors() {
+    let setup_script = "t = @TABLE{a}: [1; 2]";
+    let setup_out = execute(ExecutionInput {
+        script: setup_script.to_string(),
+        initial_state: State::new(),
+    });
+    assert!(setup_out.error.is_none());
+
+    let script = "t[b=1].x = 1";
+    let out = execute(ExecutionInput {
+        script: script.to_string(),
+        initial_state: setup_out.final_state.unwrap(),
+    });
+    let err = out.error.expect("Expected error");
+    assert!(matches!(
+        err.violations[0].context,
+        Context::Execution(ref s) if s == "Unknown Condition Field"
+    ));
 }
 
 #[test]

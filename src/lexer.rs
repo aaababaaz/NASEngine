@@ -77,6 +77,8 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         just(']').to(RawToken::Token(Token::RBracket)),
         just('{').to(RawToken::Token(Token::LBrace)),
         just('}').to(RawToken::Token(Token::RBrace)),
+        just('(').to(RawToken::Token(Token::LParen)),
+        just(')').to(RawToken::Token(Token::RParen)),
     ));
 
     // Keyword parser: explicitly match @TABLE
@@ -84,8 +86,6 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
         text::keyword("null").to(RawToken::Token(Token::Null)),
         text::keyword("true").to(RawToken::Token(Token::Bool(true))),
         text::keyword("false").to(RawToken::Token(Token::Bool(false))),
-        text::keyword("AND").to(RawToken::Token(Token::And)),
-        text::keyword("OR").to(RawToken::Token(Token::Or)),
         just("@TABLE").to(RawToken::Token(Token::AtTable)),
     ));
 
@@ -101,6 +101,8 @@ fn raw_lexer<'a>() -> impl Parser<'a, &'a str, Vec<(RawToken<'a>, Span)>, LexerE
                     | ']'
                     | '{'
                     | '}'
+                    | '('
+                    | ')'
                     | '='
                     | '+'
                     | '-'

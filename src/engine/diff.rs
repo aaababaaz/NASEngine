@@ -82,4 +82,3 @@ fn diff_recursive(old: &JsonValue, new: &JsonValue, path: String, acc: &mut Stat
         _ => {}
     }
 }
-

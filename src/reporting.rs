@@ -116,7 +116,12 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
                 )
                 .unwrap();
             } else {
-                writeln!(&mut buffer, "{}", ToonFormatter::format(&state.to_json())).unwrap();
+                writeln!(
+                    &mut buffer,
+                    "{}",
+                    ToonFormatter::format_with_schema(&state.to_json(), schema_root)
+                )
+                .unwrap();
             }
         } else {
             // Default JSONC
@@ -135,13 +140,6 @@ pub fn state_to_jsonc(val: &JsonValue, schema: Option<&JsonValue>, indent: usize
     let indent_str = "  ".repeat(indent);
     match val {
         JsonValue::Object(map) => {
-            if map.get("__type").and_then(|t| t.as_str()) == Some("table") {
-                let s = serde_json::to_string_pretty(val).unwrap();
-                let lines: Vec<String> =
-                    s.lines().map(|l| format!("{}{}", indent_str, l)).collect();
-                return lines.join("\n").trim_start().to_string();
-            }
-
             if map.is_empty() {
                 return "{}".to_string();
             }

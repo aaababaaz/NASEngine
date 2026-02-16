@@ -51,6 +51,28 @@ fn test_toon_formatter_table() {
 }
 
 #[test]
+fn test_toon_formatter_table_prefers_schema_field_order() {
+    let v = json!({
+        "npcs": [
+            {"name": "Guard", "id": 1},
+            {"name": "Bandit", "id": 2}
+        ]
+    });
+    let schema = json!({
+        "npcs": {
+            "__attr": {
+                "type": "table",
+                "fields_order": ["id", "name"]
+            }
+        }
+    });
+
+    let output = ToonFormatter::format_with_schema(&v, Some(&schema));
+    let expected = "npcs[2]{id,name}:\n  1,Guard\n  2,Bandit";
+    assert_eq!(output, expected);
+}
+
+#[test]
 fn test_toon_formatter_array_inline() {
     let v = json!({ "list": [1, 2, 3] });
     let output = ToonFormatter::format(&v);

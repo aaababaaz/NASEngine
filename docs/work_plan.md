@@ -8,8 +8,9 @@
   - Runner: writes `nas_engine` into both chat vars and message vars (use `nas_engine.build_id` to detect stale bundles).
 - WASM toolchain is pinned by version: `wasm-bindgen-cli` must match the crate (currently `0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (gitignored).
 - Table representation refactor is in progress:
-  - Engine state now prefers **array-of-objects** for tables (NoSQL style) instead of `{"__type":"table","fields","rows"}`.
-  - TOON output supports tabular rendering for array-of-objects; optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
+  - Engine state uses **array-of-objects** for tables (NoSQL style).
+  - Legacy `{"__type":"table","fields","rows"}` is **not** supported as a table in v1.5 (it is treated as a normal object; no migration/projection).
+  - TOON output supports tabular rendering for array-of-objects and prefers schema-driven field order; optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
 - Schema completeness progress:
   - Recursive schema validation is implemented for object/array/table sub-structures (spec v1.4 alignment).
   - Missing `required` fields emit trace warnings at block end and script end (no hard error).
@@ -31,10 +32,14 @@
 
 ## Table / NoSQL Semantics (from TOON-inspired “tabular arrays”)
 - **Primary (v1.5 direction, LLM-friendly + stateless):** treat “table” as **JSON array-of-objects** (NoSQL style), and only render it as TOON tabular arrays on output.
-- **Backward compatibility:** legacy `{"__type":"table","fields":[...],"rows":[...]}` may exist in old states; migrate/project it at boundaries so LLM-facing state stays clean.
+- **Type declaration:** table-ness is declared via schema (`__nas__.schema.<path>.__attr.type = "table"`), not via data tags like `__type`.
 - Condition paths (e.g. `users[age>18].name = "Adult"`):
   - If **0 rows match**, emit a warning to the trace and treat the statement as a no-op (no validation errors).
   - If rows match, apply schema validation and execute updates/deletes. `+=`/`-=` on table cells follows NAS rules (number arithmetic; array push/remove).
+- Condition expression logic operators:
+  - `AND` / `&&` (higher precedence), `OR` / `||` (lower precedence).
+  - Parentheses grouping: `(cond)`.
+  - Field paths allowed: `meta.confidence > 0.8`; unknown field paths error (typo safety); missing fields are not treated as `null`.
 
 ## Phase 1: Table Type & Basic Conditions [COMPLETED]
 - [x] Lexer support for `@TABLE` and `;`.
@@ -72,6 +77,8 @@
 - Schema shape: canonical A (`__nas__.schema.users.age.__attr...`); engine also tolerates B (`__attr.fields.*`) as compatibility.
 - Missing column on matched conditional assign: dynamically create the column (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Condition paths: allow deep updates (e.g. `mem[key="k"].meta.confidence = 0.9`) and multiple `[...]` segments for nested tables; 0-match emits a trace warning and skips validation.
+- `@TABLE` creation auto-writes schema: when assigning a table via `@TABLE{...}`, ensure `__nas__.schema.<path>.__attr.type = "table"` (and `__attr.fields_order` if absent).
+- Deep update strictness: `create-or-update` only creates containers on `null/missing`; existing non-container intermediates (e.g. `a.b = 2` then `a.b.c = ...`) must error.
 
 ## Schema Completeness (spec v1.4 alignment) [COMPLETED]
 - [x] Recursive schema validation for object/array/table sub-structures.
@@ -83,18 +90,13 @@
 - Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
 
 ## TODO (Table Representation & TOON Tabular Arrays)
-- Fix the “table JSON” ergonomics issue: `{"__type":"table","fields","rows"}` leaks into `nas_output` and `__nas_state__`, but LLMs naturally expect:
-  - `npcs = [{"id": 1, "name": "Guard", "hp": 100}, ...]`
-- Align with `docs/design_v1.4.md` stateless philosophy: keep the state as plain JSON; avoid extra type-tags for data structures unless strictly necessary.
-- Implement TOON encoding for **array-of-objects → tabular form** (TOON §9.3):
-  - If an array is homogeneous objects with stable primitive fields, output `key[N]{f1,f2,...}:` + rows.
-  - Decide field order: prefer schema-defined order if available; else first-object insertion order; else stable lexical.
-  - Handle missing fields / heterogenous rows: either fill `null` or fall back to expanded list form (choose + document).
-- Backward compatibility: accept existing `__type:"table"` states (from older runs) and project them to array-of-objects at the runner boundary (`nas_output` + stored `__nas_state__`), so LLM-facing state stays clean.
-- `+=` row add semantics when the table is empty:
-  - Positional `+= [v1,v2,...]` requires an explicit field order source (e.g. schema B `__attr.fields.*` or `__attr.fields_order`).
-  - Otherwise prefer object row adds: `users += {"name":"Bob","age":15}`.
-- Update docs: `docs/NAS_with_NoSQL.md` currently documents legacy internal table JSON; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
+- [x] Prefer **array-of-objects** for tables in state (NoSQL style): `npcs = [{"id":1,"name":"Guard","hp":100}, ...]`.
+- [x] TOON renders array-of-objects as tabular arrays (`key[N]{fields}: ...`) when rows are homogeneous and fields are primitive (see `tests/toon_output_tests.rs`).
+- [x] Remove legacy `{"__type":"table","fields","rows"}` table handling from engine + formatters; treat it as a normal object everywhere.
+- [x] Field order for tabular rendering: prefer schema-defined order (if available) before encounter order; document fallback behavior for missing fields / heterogeneous rows.
+- [x] `+=` row-add supports object rows and positional rows; for empty tables, positional rows require schema-provided field order (`__attr.fields_order` or schema B `__attr.fields.*`).
+- [ ] Consider supporting canonical schema A for empty-table positional `+= [..]` by deriving field order from direct schema children.
+- [ ] Update docs: `docs/NAS_with_NoSQL.md` still mentions legacy internal table JSON; replace with array-of-objects + schema-typed tables (keep `docs/patch_v1.5.md` as the delta log until spec is updated).
 
 ## TODO (Parser & Reporting UX)
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:

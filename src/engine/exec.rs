@@ -8,7 +8,8 @@ use super::diff::compute_diff;
 use super::ops::{exec_add_assign, exec_assign, exec_assign_schema, exec_sub_assign};
 use super::path::{get_path_val, path_to_string, resolve_full_path, span_to_loc};
 use super::schema::{
-    is_schema_def, is_security_violation, validate_const, validate_write, warn_missing_required,
+    ensure_table_schema, is_schema_def, is_security_violation, validate_const, validate_write,
+    warn_missing_required,
 };
 use super::table::execute_table_op;
 use super::util::{ast_value_to_json, fmt_val};
@@ -218,20 +219,38 @@ fn execute_block<'a>(
                             current_context_str.clone(),
                         )
                     } else if is_schema_def(&full_path) {
-                        exec_assign_schema(state, &full_path, json_val)
+                        exec_assign_schema(state, &full_path, json_val, stmt.span, source)
                     } else {
                         match op {
                             AssignOp::Assign => {
                                 validate_write(state, &full_path, &json_val, stmt.span, source)
-                                    .and_then(|_| exec_assign(state, &full_path, json_val))
+                                    .and_then(|_| exec_assign(state, &full_path, json_val, stmt.span, source))
+                                    .and_then(|_| {
+                                        // v1.5: creating a table via `@TABLE{...}` auto-writes schema metadata
+                                        // to keep table identity unambiguous and provide stable field order.
+                                        if let crate::ast::Value::Table { fields, .. } = &value.value {
+                                            let is_under_nas = matches!(full_path.first(), Some(PathSegment::Ident(s)) if s.as_ref() == "__nas__")
+                                                || matches!(full_path.first(), Some(PathSegment::Quoted(s)) if s.as_ref() == "__nas__")
+                                                || matches!(full_path.first(), Some(PathSegment::Bracketed(s)) if s.as_ref() == "__nas__");
+                                            if !is_under_nas {
+                                                ensure_table_schema(state, &full_path, fields, stmt.span, source)?;
+                                            }
+                                        }
+                                        Ok(())
+                                    })
                             }
-                            AssignOp::AddAssign => validate_const(state, &full_path, stmt.span, source)
-                                .and_then(|_| exec_add_assign(state, &full_path, json_val, stmt.span, source)),
-                            AssignOp::SubAssign => {
-                                validate_const(state, &full_path, stmt.span, source).and_then(|_| {
-                                    exec_sub_assign(state, &full_path, json_val, stmt.span, source)
-                                })
-                            }
+                            AssignOp::AddAssign => validate_const(
+                                state, &full_path, stmt.span, source,
+                            )
+                            .and_then(|_| {
+                                exec_add_assign(state, &full_path, json_val, stmt.span, source)
+                            }),
+                            AssignOp::SubAssign => validate_const(
+                                state, &full_path, stmt.span, source,
+                            )
+                            .and_then(|_| {
+                                exec_sub_assign(state, &full_path, json_val, stmt.span, source)
+                            }),
                         }
                     };
 

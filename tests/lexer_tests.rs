@@ -297,31 +297,12 @@ block:
 }
 
 #[test]
-fn test_indentation_with_tabs_should_fail() {
-    // Note: If we relax strictness, tabs might just count as 1 space or 0?
-    // The lexer filters whitespace using `is_inline_whitespace`.
-    // If we want tabs to fail, we need explicit check or handle them.
-    // Current lexer `whitespace` parser matches `is_inline_whitespace`.
-    // `char::is_inline_whitespace` is unstable? No, typically `char::is_whitespace` - `\n`.
-    // Wait, lexer code uses `c.is_inline_whitespace()` which is a custom extension or nightly?
-    // Let's assume tabs are consumed as whitespace.
-    // If indent check is removed, tabs just produce some indent level.
-    // If tabs are mapped to e.g. 1 space, it's fuzzy.
-    // We can keep this test if we want, or update it.
-    // Let's assume we want resilience, so tabs shouldn't crash it either.
+fn test_indentation_with_tabs_is_tolerated() {
+    // The lexer is intentionally fuzzy about indentation mismatches for robustness.
+    // Tabs are treated as inline whitespace and should not crash lexing.
     let script = "block:\n\titem = 1";
     let res = nas_engine::lexer::lex(script);
-    // If we are truly fuzzy, this might pass.
-    // Let's inspect behavior later. For now, comment out or expect Ok if aiming for full resilience.
-    // But original `lexer.rs` doesn't explicitly check for tabs in `indent_stack`.
-    // It relies on `Whitespace(n)`.
-    // `text::whitespace` handles tabs?
-    // `any().filter(|c| c.is_inline_whitespace())`.
-    // If tabs are accepted, `n` is count.
-    // So tabs are just small indent.
-    // So it should pass fuzzily.
-    // Update expectation:
-    // assert!(res.is_ok());
+    assert!(res.is_ok(), "Lexer should tolerate tabs in fuzzy mode");
 }
 
 #[test]

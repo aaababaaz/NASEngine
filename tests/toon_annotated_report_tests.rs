@@ -24,4 +24,3 @@ __nas__.schema.角色.乌鸦.生命值.__attr.description = "当前生命值"
     assert!(report.contains("// 当前生命值"));
     assert!(report.contains("生命值: 100"));
 }
-

@@ -9,51 +9,28 @@ use super::path::{
     delete_at_path, get_mut_path, get_mut_val_in_json, get_path_val, get_val_in_json, seg_str,
     set_create_path, span_to_loc,
 };
-use super::schema::{validate_const, validate_write};
+use super::schema::{schema_declares_table, validate_const, validate_write};
 use super::util::ast_value_to_json;
 use super::{State, TraceEvent};
 
 pub(super) fn is_table(val: Option<&JsonValue>) -> bool {
     match val {
         Some(JsonValue::Array(arr)) => arr.iter().all(|v| v.is_object()),
-        Some(JsonValue::Object(obj)) => {
-            obj.get("__type").and_then(|t| t.as_str()) == Some("table")
-        }
         _ => false,
     }
 }
 
-pub(super) fn legacy_table_to_array_of_objects(table_val: &JsonValue) -> Option<JsonValue> {
-    let obj = table_val.as_object()?;
-    if obj.get("__type").and_then(|t| t.as_str()) != Some("table") {
-        return None;
+pub(super) fn looks_like_table_nonempty(val: &JsonValue) -> bool {
+    match val {
+        JsonValue::Array(arr) if !arr.is_empty() => arr.iter().all(|v| v.is_object()),
+        _ => false,
     }
-    let fields = obj.get("fields")?.as_array()?;
-    let field_names: Vec<String> = fields
-        .iter()
-        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-        .collect();
-    let rows = obj.get("rows")?.as_array()?;
-
-    let mut out = Vec::new();
-    for row_val in rows {
-        let row = row_val.as_array()?;
-        let mut row_obj = serde_json::Map::new();
-        for (i, name) in field_names.iter().enumerate() {
-            let Some(cell) = row.get(i) else { continue };
-            if !cell.is_null() {
-                row_obj.insert(name.clone(), cell.clone());
-            }
-        }
-        out.push(JsonValue::Object(row_obj));
-    }
-    Some(JsonValue::Array(out))
 }
 
 fn warn_dynamic_column_enabled(state: &State) -> bool {
     state
         .0
-        .0
+         .0
         .get("__nas__")
         .and_then(|n| n.get("settings"))
         .and_then(|s| s.get("table"))
@@ -94,7 +71,10 @@ fn value_path_any_target(
     span: Span,
     source: &Source<&str>,
 ) -> Result<bool, NasError> {
-    let Some(cond_pos) = path.iter().position(|s| matches!(s, PathSegment::Condition(_))) else {
+    let Some(cond_pos) = path
+        .iter()
+        .position(|s| matches!(s, PathSegment::Condition(_)))
+    else {
         return Ok(true);
     };
 
@@ -156,6 +136,10 @@ fn table_op_any_target(
         })
     })?;
 
+    if !rows.is_empty() {
+        validate_condition_fields_exist(rows, condition, span, source)?;
+    }
+
     let mut matched_rows: Vec<&serde_json::Map<String, JsonValue>> = Vec::new();
     for row_val in rows {
         let row = row_val.as_object().ok_or_else(|| {
@@ -183,7 +167,9 @@ fn table_op_any_target(
 
     let col_name = seg_str(&tail_path[0]);
     let cell_path = &tail_path[1..];
-    let any_nested_condition = cell_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
+    let any_nested_condition = cell_path
+        .iter()
+        .any(|s| matches!(s, PathSegment::Condition(_)));
 
     if !any_nested_condition {
         return Ok(true);
@@ -227,6 +213,19 @@ pub(super) fn execute_table_op(
             current_context: None,
         })
     })?;
+
+    // Disambiguation: empty arrays are ambiguous (array vs table). For table operations, require
+    // either an explicit schema `type="table"` or a non-empty array-of-objects.
+    if !schema_declares_table(state, table_path) && !looks_like_table_nonempty(table_val) {
+        return Err(NasError::single(ConstraintViolation {
+            expected: Evidence::Type(SchemaType::Array),
+            found: Evidence::Value(Value(table_val.clone())),
+            context: Context::Execution("Not a Table".to_string()),
+            location: span_to_loc(span, source),
+            source_line: None,
+            current_context: None,
+        }));
+    }
 
     if !table_op_any_target(table_val, condition, tail_path, op, span, source)? {
         trace.push(TraceEvent::Warning(
@@ -309,11 +308,6 @@ fn apply_table_op_mut(
         }));
     }
 
-    // Backward compatibility: migrate legacy {"__type":"table","fields","rows"} into array-of-objects.
-    if let Some(next) = legacy_table_to_array_of_objects(table_val) {
-        *table_val = next;
-    }
-
     let table_snapshot = table_val.clone();
     let rows = table_val.as_array_mut().ok_or_else(|| {
         NasError::single(ConstraintViolation {
@@ -325,6 +319,10 @@ fn apply_table_op_mut(
             current_context: None,
         })
     })?;
+
+    if !rows.is_empty() {
+        validate_condition_fields_exist(rows, condition, span, source)?;
+    }
 
     let mut indices_to_process = Vec::new();
     for (i, row_val) in rows.iter().enumerate() {
@@ -367,7 +365,9 @@ fn apply_table_op_mut(
 
     let col_name = seg_str(&tail_path[0]);
     let cell_path = &tail_path[1..];
-    let any_nested_condition = cell_path.iter().any(|s| matches!(s, PathSegment::Condition(_)));
+    let any_nested_condition = cell_path
+        .iter()
+        .any(|s| matches!(s, PathSegment::Condition(_)));
 
     if warn_dynamic_column && matches!(op, AssignOp::Assign) && !any_nested_condition {
         let column_exists = rows.iter().any(|row_val| {
@@ -380,7 +380,10 @@ fn apply_table_op_mut(
             let mut p = table_path_prefix.to_vec();
             p.push(PathSegment::Ident(Cow::Owned(col_name.clone())));
             trace.push(TraceEvent::Warning(
-                format!("Dynamic column created: {}", format_path_with_conditions(&p)),
+                format!(
+                    "Dynamic column created: {}",
+                    format_path_with_conditions(&p)
+                ),
                 span_to_loc(span, source).line,
                 current_context.to_string(),
             ));
@@ -435,19 +438,16 @@ fn apply_table_op_mut(
     // first, then applying them.
     let mut updates: Vec<(usize, JsonValue)> = Vec::new();
     for &i in &indices_to_process {
-        let row = rows
-            .get(i)
-            .and_then(|r| r.as_object())
-            .ok_or_else(|| {
-                NasError::single(ConstraintViolation {
-                    expected: Evidence::Type(SchemaType::Object),
-                    found: Evidence::Missing,
-                    context: Context::Execution("Table Malformed".to_string()),
-                    location: span_to_loc(span, source),
-                    source_line: None,
-                    current_context: None,
-                })
-            })?;
+        let row = rows.get(i).and_then(|r| r.as_object()).ok_or_else(|| {
+            NasError::single(ConstraintViolation {
+                expected: Evidence::Type(SchemaType::Object),
+                found: Evidence::Missing,
+                context: Context::Execution("Table Malformed".to_string()),
+                location: span_to_loc(span, source),
+                source_line: None,
+                current_context: None,
+            })
+        })?;
 
         let cell = row.get(&col_name).unwrap_or(&JsonValue::Null);
         let mut new_cell = cell.clone();
@@ -487,7 +487,9 @@ fn apply_table_op_mut(
                         return Err(NasError::single(ConstraintViolation {
                             expected: Evidence::Type(SchemaType::Number),
                             found: Evidence::Value(Value(cell.clone())),
-                            context: Context::Execution("Table AddAssign Type Mismatch".to_string()),
+                            context: Context::Execution(
+                                "Table AddAssign Type Mismatch".to_string(),
+                            ),
                             location: span_to_loc(span, source),
                             source_line: None,
                             current_context: None,
@@ -528,7 +530,9 @@ fn apply_table_op_mut(
                         return Err(NasError::single(ConstraintViolation {
                             expected: Evidence::Type(SchemaType::Number),
                             found: Evidence::Value(Value(cell.clone())),
-                            context: Context::Execution("Table SubAssign Type Mismatch".to_string()),
+                            context: Context::Execution(
+                                "Table SubAssign Type Mismatch".to_string(),
+                            ),
                             location: span_to_loc(span, source),
                             source_line: None,
                             current_context: None,
@@ -593,7 +597,10 @@ fn apply_op_to_value(
     trace: &mut Vec<TraceEvent>,
     current_context: &str,
 ) -> Result<bool, NasError> {
-    let Some(cond_pos) = path.iter().position(|s| matches!(s, PathSegment::Condition(_))) else {
+    let Some(cond_pos) = path
+        .iter()
+        .position(|s| matches!(s, PathSegment::Condition(_)))
+    else {
         match op {
             AssignOp::Assign => {
                 if path.is_empty() {
@@ -601,7 +608,7 @@ fn apply_op_to_value(
                 } else if rhs_val.is_null() {
                     delete_at_path(value, path);
                 } else {
-                    set_create_path(value, path, rhs_val.clone());
+                    set_create_path(value, path, rhs_val.clone(), span, source)?;
                 }
             }
             AssignOp::AddAssign => {
@@ -827,13 +834,83 @@ fn format_condition_expr_prec(expr: &ConditionExpr, parent_prec: u8) -> String {
 fn eval_condition(cond: &ConditionExpr, row: &serde_json::Map<String, JsonValue>) -> bool {
     match cond {
         ConditionExpr::Comparison { field, op, value } => {
-            let cell_val = row.get(field.as_ref()).unwrap_or(&JsonValue::Null);
+            let Some(cell_val) = get_field_value(row, field.as_ref()) else {
+                return false;
+            };
             let target_val = ast_value_to_json(&value.value);
             compare_values(cell_val, op, &target_val)
         }
         ConditionExpr::And(l, r) => eval_condition(l, row) && eval_condition(r, row),
         ConditionExpr::Or(l, r) => eval_condition(l, row) || eval_condition(r, row),
     }
+}
+
+fn collect_condition_fields<'a>(cond: &'a ConditionExpr, out: &mut Vec<&'a str>) {
+    match cond {
+        ConditionExpr::Comparison { field, .. } => out.push(field.as_ref()),
+        ConditionExpr::And(l, r) | ConditionExpr::Or(l, r) => {
+            collect_condition_fields(l, out);
+            collect_condition_fields(r, out);
+        }
+    }
+}
+
+fn get_field_value<'a>(
+    row: &'a serde_json::Map<String, JsonValue>,
+    field_path: &str,
+) -> Option<&'a JsonValue> {
+    let mut parts = field_path.split('.').filter(|p| !p.is_empty());
+    let first = parts.next()?;
+    let mut cur = row.get(first)?;
+    for seg in parts {
+        match cur {
+            JsonValue::Object(map) => {
+                cur = map.get(seg)?;
+            }
+            JsonValue::Array(arr) => {
+                let idx: usize = seg.parse().ok()?;
+                cur = arr.get(idx)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+fn validate_condition_fields_exist(
+    rows: &[JsonValue],
+    condition: &ConditionExpr,
+    span: Span,
+    source: &Source<&str>,
+) -> Result<(), NasError> {
+    fn row_has_field_path(row: &serde_json::Map<String, JsonValue>, field_path: &str) -> bool {
+        get_field_value(row, field_path).is_some()
+    }
+
+    let mut fields = Vec::new();
+    collect_condition_fields(condition, &mut fields);
+
+    // Strict safety: if a condition references a field path that does not exist in ANY row, fail.
+    // This catches typos like `meta.confidnce` and prevents accidental broad updates.
+    for f in fields {
+        let any = rows.iter().any(|row_val| {
+            row_val
+                .as_object()
+                .map(|o| row_has_field_path(o, f))
+                .unwrap_or(false)
+        });
+        if !any {
+            return Err(NasError::single(ConstraintViolation {
+                expected: Evidence::Constraint("Existing field path in table rows".to_string()),
+                found: Evidence::Token(f.to_string()),
+                context: Context::Execution("Unknown Condition Field".to_string()),
+                location: span_to_loc(span, source),
+                source_line: None,
+                current_context: None,
+            }));
+        }
+    }
+    Ok(())
 }
 
 fn compare_values(left: &JsonValue, op: &ComparisonOp, right: &JsonValue) -> bool {

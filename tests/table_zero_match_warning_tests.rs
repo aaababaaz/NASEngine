@@ -92,4 +92,3 @@ x = 1
     let state = output.final_state.expect("final_state should exist");
     assert!(state.to_json().get("x").is_none(), "x should not be set");
 }
-

@@ -1,5 +1,5 @@
 use nas_engine::ast::Statement;
-use nas_engine::parser::{parse, NasParser};
+use nas_engine::parser::parse;
 use pretty_assertions::assert_eq;
 
 #[test]

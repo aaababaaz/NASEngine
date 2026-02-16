@@ -6,15 +6,21 @@ use serde_json::Value as JsonValue;
 use std::borrow::Cow;
 
 use super::path::{delete_at_path, get_mut_path, get_path_val, set_create_path, span_to_loc};
-use super::schema::{get_schema_node, validate_write};
-use super::table::{is_table, legacy_table_to_array_of_objects};
+use super::schema::{get_schema_node, schema_declares_table, validate_write};
+use super::table::looks_like_table_nonempty;
 use super::State;
 
-pub(super) fn exec_assign(state: &mut State, path: &[PathSegment], value: JsonValue) -> Result<(), NasError> {
+pub(super) fn exec_assign(
+    state: &mut State,
+    path: &[PathSegment],
+    value: JsonValue,
+    span: Span,
+    source: &Source<&str>,
+) -> Result<(), NasError> {
     if value.is_null() {
         delete_at_path(&mut state.0 .0, path);
     } else {
-        set_create_path(&mut state.0 .0, path, value);
+        set_create_path(&mut state.0 .0, path, value, span, source)?;
     }
     Ok(())
 }
@@ -23,6 +29,8 @@ pub(super) fn exec_assign_schema(
     state: &mut State,
     path: &[PathSegment],
     value: JsonValue,
+    span: Span,
+    source: &Source<&str>,
 ) -> Result<(), NasError> {
     // Schema is stored under `__nas__.schema` as an object tree. Array template indices like
     // `.0` / `[0]` are represented as string keys ("0"), not JSON arrays.
@@ -35,7 +43,7 @@ pub(super) fn exec_assign_schema(
             _ => normalized.push(seg.clone()),
         }
     }
-    exec_assign(state, &normalized, value)
+    exec_assign(state, &normalized, value, span, source)
 }
 
 pub(super) fn exec_add_assign(
@@ -46,7 +54,11 @@ pub(super) fn exec_add_assign(
     source: &Source<&str>,
 ) -> Result<(), NasError> {
     let is_table_target = if let Some(val) = get_path_val(state, path) {
-        is_table(Some(val))
+        if schema_declares_table(state, path) {
+            true
+        } else {
+            looks_like_table_nonempty(val)
+        }
     } else {
         false
     };
@@ -74,18 +86,13 @@ pub(super) fn exec_add_assign(
                             }
                         }
                     }
-                    if fields.is_empty() { None } else { Some(fields) }
+                    if fields.is_empty() {
+                        None
+                    } else {
+                        Some(fields)
+                    }
                 }
             }
-            JsonValue::Object(obj) => obj
-                .get("fields")
-                .and_then(|f| f.as_array())
-                .map(|fields| {
-                    fields
-                        .iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect::<Vec<_>>()
-                }),
             _ => None,
         };
 
@@ -147,11 +154,6 @@ pub(super) fn exec_add_assign(
         }
 
         let table_val_mut = get_mut_path(state, path).unwrap();
-        // Backward compatibility: migrate legacy {"__type":"table","fields","rows"} into array-of-objects.
-        if let Some(next) = legacy_table_to_array_of_objects(table_val_mut) {
-            *table_val_mut = next;
-        }
-
         if let Some(arr) = table_val_mut.as_array_mut() {
             arr.push(row_obj);
             return Ok(());

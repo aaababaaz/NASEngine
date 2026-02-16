@@ -149,7 +149,10 @@ fn test_strict_unicode_table_execution() {
     assert!(output.error.is_none());
     let json = output.final_state.unwrap().to_json();
     let table = json.get("用户").unwrap().as_array().unwrap();
-    assert_eq!(table[0].as_object().unwrap().get("姓名").unwrap(), &json!("张三"));
+    assert_eq!(
+        table[0].as_object().unwrap().get("姓名").unwrap(),
+        &json!("张三")
+    );
 }
 
 #[test]

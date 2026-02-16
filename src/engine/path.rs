@@ -1,5 +1,6 @@
 use crate::ast::{Path, PathSegment, Span};
-use crate::error::Location;
+use crate::error::{ConstraintViolation, Context, Evidence, Location, NasError, SchemaType};
+use crate::value::Value;
 use ariadne::Source;
 use serde_json::Value as JsonValue;
 
@@ -70,7 +71,10 @@ pub(super) fn get_mut_path<'a>(
     Some(current)
 }
 
-pub(super) fn get_val_in_json<'a>(root: &'a JsonValue, path: &[PathSegment]) -> Option<&'a JsonValue> {
+pub(super) fn get_val_in_json<'a>(
+    root: &'a JsonValue,
+    path: &[PathSegment],
+) -> Option<&'a JsonValue> {
     let mut current = root;
     for segment in path {
         if let PathSegment::Condition(_) = segment {
@@ -101,23 +105,38 @@ pub(super) fn get_mut_val_in_json<'a>(
     Some(current)
 }
 
-pub(super) fn set_create_path(root: &mut JsonValue, path: &[PathSegment], value: JsonValue) {
+pub(super) fn set_create_path(
+    root: &mut JsonValue,
+    path: &[PathSegment],
+    value: JsonValue,
+    span: Span,
+    source: &Source<&str>,
+) -> Result<(), NasError> {
     if path.is_empty() {
         *root = value;
-        return;
+        return Ok(());
     }
     let mut current = root;
     for (idx, segment) in path.iter().enumerate().take(path.len() - 1) {
         if let PathSegment::Condition(_) = segment {
-            return;
+            return Ok(());
         }
 
         let next_segment = &path[idx + 1];
         let next_is_index = matches!(next_segment, PathSegment::Index(_));
         match segment {
             PathSegment::Index(idx_val) => {
-                if !current.is_array() {
+                if current.is_null() {
                     *current = JsonValue::Array(vec![]);
+                } else if !current.is_array() {
+                    return Err(NasError::single(ConstraintViolation {
+                        expected: Evidence::Type(SchemaType::Array),
+                        found: Evidence::Value(Value(current.clone())),
+                        context: Context::Execution("Path Type Conflict".to_string()),
+                        location: span_to_loc(span, source),
+                        source_line: None,
+                        current_context: None,
+                    }));
                 }
                 let arr = current.as_array_mut().unwrap();
                 if *idx_val >= arr.len() {
@@ -127,8 +146,17 @@ pub(super) fn set_create_path(root: &mut JsonValue, path: &[PathSegment], value:
             }
             key_seg => {
                 let key = seg_str(key_seg);
-                if !current.is_object() {
+                if current.is_null() {
                     *current = JsonValue::Object(serde_json::Map::new());
+                } else if !current.is_object() {
+                    return Err(NasError::single(ConstraintViolation {
+                        expected: Evidence::Type(SchemaType::Object),
+                        found: Evidence::Value(Value(current.clone())),
+                        context: Context::Execution("Path Type Conflict".to_string()),
+                        location: span_to_loc(span, source),
+                        source_line: None,
+                        current_context: None,
+                    }));
                 }
                 let obj = current.as_object_mut().unwrap();
                 current = obj.entry(key).or_insert_with(|| {
@@ -138,17 +166,34 @@ pub(super) fn set_create_path(root: &mut JsonValue, path: &[PathSegment], value:
                         JsonValue::Object(serde_json::Map::new())
                     }
                 });
+                // create-or-update: allow deep creation only when the existing node is null
+                if current.is_null() {
+                    *current = if next_is_index {
+                        JsonValue::Array(vec![])
+                    } else {
+                        JsonValue::Object(serde_json::Map::new())
+                    };
+                }
             }
         }
     }
     let last = path.last().unwrap();
     if let PathSegment::Condition(_) = last {
-        return;
+        return Ok(());
     }
     match last {
         PathSegment::Index(idx_val) => {
-            if !current.is_array() {
+            if current.is_null() {
                 *current = JsonValue::Array(vec![]);
+            } else if !current.is_array() {
+                return Err(NasError::single(ConstraintViolation {
+                    expected: Evidence::Type(SchemaType::Array),
+                    found: Evidence::Value(Value(current.clone())),
+                    context: Context::Execution("Path Type Conflict".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                }));
             }
             let arr = current.as_array_mut().unwrap();
             if *idx_val >= arr.len() {
@@ -158,12 +203,22 @@ pub(super) fn set_create_path(root: &mut JsonValue, path: &[PathSegment], value:
         }
         key_seg => {
             let key = seg_str(key_seg);
-            if !current.is_object() {
+            if current.is_null() {
                 *current = JsonValue::Object(serde_json::Map::new());
+            } else if !current.is_object() {
+                return Err(NasError::single(ConstraintViolation {
+                    expected: Evidence::Type(SchemaType::Object),
+                    found: Evidence::Value(Value(current.clone())),
+                    context: Context::Execution("Path Type Conflict".to_string()),
+                    location: span_to_loc(span, source),
+                    source_line: None,
+                    current_context: None,
+                }));
             }
             current.as_object_mut().unwrap().insert(key, value);
         }
     }
+    Ok(())
 }
 
 pub(super) fn delete_at_path(root: &mut JsonValue, path: &[PathSegment]) {
@@ -214,4 +269,3 @@ pub(super) fn delete_at_path(root: &mut JsonValue, path: &[PathSegment]) {
         }
     }
 }
-

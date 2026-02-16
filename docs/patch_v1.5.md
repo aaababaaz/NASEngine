@@ -22,13 +22,30 @@
 ## 3) Table / 条件路径语义（TOON 借鉴）
 
 内部 Table 表示（v1.5 方向）：
-- **主表示：JSON array-of-objects（NoSQL 风格）**：`users = [{"id":1,"name":"Alice"}, ...]`
+- **唯一表示：JSON array-of-objects（NoSQL 风格）**：`users = [{"id":1,"name":"Alice"}, ...]`
 - 仅在输出时（`format="toon"`）渲染为 TOON tabular arrays（`key[N]{fields}:` + rows）。
-- 兼容：引擎仍接受旧的 `{"__type":"table","fields","rows"}` 输入，并在 table 条件操作与 `+=` row add 时迁移为 array-of-objects。
+- **不兼容旧格式**：`{"__type":"table","fields","rows"}` 不再被引擎当作 table（它只是普通 object；不会被迁移/投影）。
+  - 理由：该格式会引入 “table vs object” 的二义性（object 被追加任意 key 时语义崩坏），且与 schema 路径同构原则冲突。
+  - v1.5 约定：table 的“类型声明”只通过 `__nas__.schema.<path>.__attr.type = "table"` 来表达（而不是靠数据里的 `__type` tag）。
+
+补充（LLM ergonomics）：
+- 当脚本通过 `@TABLE{...}` 创建 table 时，引擎会自动写入/补全：
+  - `__nas__.schema.<path>.__attr.type = "table"`（若未显式定义）
+  - `__nas__.schema.<path>.__attr.fields_order = ["id","name",...]`（若未显式定义；字段顺序来自 `@TABLE{...}`）
+- 空数组歧义（array vs table）：
+  - 对 `+=`：若目标是空数组，默认按 **array push** 处理；只有 schema 显式 `type="table"` 时才按 “table row add” 处理。
+  - 对条件路径 `path[cond]...`：若 `path` 是空数组且 schema 未声明 table，则视为 **Not a Table**（避免把普通 list 误当 table 而 silent no-op）。
 
 条件路径（示例：`users[age>18].name = "Adult"`）补充规则：
 - **0 匹配不再静默**：当条件匹配 0 行时，向 trace 写入 `Warning`，语句视为 no-op。
 - **0 匹配不触发校验错误**：为了避免“无目标更新”导致误报（尤其在 DM/PL 并行写入时）。
+- 条件表达式逻辑运算支持两种写法（等价）：
+  - `AND` / `&&`
+  - `OR` / `||`
+  - 优先级：比较操作符 > AND/&& > OR/||
+- 条件表达式支持括号分组：`(cond)`
+- 条件字段支持深字段路径：`meta.confidence > 0.8`（对 object cell 查询）
+- 安全性：缺失字段不会被当作 `null`；条件里引用“任何行都不存在的字段路径”将直接报错（防 typo / 防意外批量更新）
 - `+=` / `-=`（table cell）遵循 NAS 语义：
   - number：算术增减
   - array：push / remove-first
@@ -131,3 +148,12 @@ npcs[id=1].loot[item="Potion"].qty += 1
   - 若 schema 未定义：视为 `any / optional`
   - 若 schema 已定义：按 schema 校验
 - 叙事一致性视角建议：**动态加列可以执行，但最好给 LLM 一个 trace warning**（例如 “Dynamic column created: senior”），避免错别字悄悄变成新列破坏记忆一致性；可通过 `__nas__.settings.table.warn_dynamic_column = true` 开启。
+
+## 6) 深链式更新（create-or-update，但禁止“类型强制改写”）
+
+v1.5 明确：deep update 支持 `create-or-update`，但 **只允许在“缺失/为空”的中间节点上创建容器**，禁止把既有的原子值强行改写成 object/array 来继续深入。
+
+- ✅ 允许：`mem[key="k"].meta.confidence = 0.9`
+  - 前提：`meta` 为 `null/缺失` 或 `object`（若缺失则自动创建 object）
+- ✅ 允许：`mem[key="k"].meta = {any type}`（直接写整个字段，类型可变）
+- ❌ 不允许：先 `a.b = 2`，后 `a.b.c = "qwerty"`（`b` 不是 object/array，deep update 必须报错）

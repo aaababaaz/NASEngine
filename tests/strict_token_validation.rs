@@ -82,7 +82,7 @@ fn test_logic_strict() {
         .collect::<Vec<_>>();
     let expected = vec![
         Token::Ident(Cow::Borrowed("x")),
-        Token::And,
+        Token::Ident(Cow::Borrowed("AND")),
         Token::Ident(Cow::Borrowed("y")),
         Token::Newline,
         Token::Eof,

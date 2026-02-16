@@ -356,10 +356,26 @@ fn condition_expr_parser<'a, I>() -> impl Parser<'a, I, ConditionExpr<'a>, Parse
 where
     I: Input<'a, Token = Token<'a>, Span = Span> + ValueInput<'a>,
 {
-    recursive(|_expr| {
-        let field = select! { Token::Ident(s) => s };
+    recursive(|expr| {
+        let field_seg = select! { Token::Ident(s) => s }.or(select! { Token::Str(s) => s });
+        let field = field_seg
+            .then(
+                just(Token::Dot)
+                    .ignore_then(field_seg)
+                    .repeated()
+                    .collect::<Vec<_>>(),
+            )
+            .map(|(head, tail)| {
+                let mut out = head.to_string();
+                for seg in tail {
+                    out.push('.');
+                    out.push_str(seg.as_ref());
+                }
+                Cow::Owned(out)
+            });
         let op = choice((
             just(Token::Assign).to(ComparisonOp::Eq),
+            just(Token::EqEq).to(ComparisonOp::Eq),
             just(Token::Ne).to(ComparisonOp::Ne),
             just(Token::Gt).to(ComparisonOp::Gt),
             just(Token::Lt).to(ComparisonOp::Lt),
@@ -373,17 +389,28 @@ where
             .then(value)
             .map(|((field, op), value)| ConditionExpr::Comparison { field, op, value });
 
-        let atom = comparison;
+        let group = just(Token::LParen)
+            .ignore_then(expr.clone())
+            .then_ignore(just(Token::RParen));
+
+        let atom = choice((group, comparison));
+
+        let and_op = select! { Token::Ident(s) => s }
+            .filter(|s: &Cow<str>| s.eq_ignore_ascii_case("AND") || s.as_ref() == "&&")
+            .ignored();
+        let or_op = select! { Token::Ident(s) => s }
+            .filter(|s: &Cow<str>| s.eq_ignore_ascii_case("OR") || s.as_ref() == "||")
+            .ignored();
 
         let logic_and = atom
             .clone()
-            .foldl(just(Token::And).ignore_then(atom).repeated(), |l, r| {
+            .foldl(and_op.ignore_then(atom).repeated(), |l, r| {
                 ConditionExpr::And(Box::new(l), Box::new(r))
             });
 
         let logic_or = logic_and
             .clone()
-            .foldl(just(Token::Or).ignore_then(logic_and).repeated(), |l, r| {
+            .foldl(or_op.ignore_then(logic_and).repeated(), |l, r| {
                 ConditionExpr::Or(Box::new(l), Box::new(r))
             });
 
