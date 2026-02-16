@@ -1,6 +1,6 @@
 # NAS Engine Work Plan
 
-## Current Status (2026-02-15)
+## Current Status (2026-02-16)
 - Runner automation works end-to-end: Node mock, headless Chromium iframe bootstrap, and CDP “live” driver (`cd nas-runner && npm run test:*`).
 - Engine build metadata is now available everywhere:
   - Rust: `nas_engine::version::*` (`ENGINE_VERSION`, `GIT_SHA`, `BUILD_ID`, …)
@@ -10,6 +10,8 @@
 - Table representation refactor is in progress:
   - Engine state uses **array-of-objects** for tables (NoSQL style).
   - Legacy `{"__type":"table","fields","rows"}` is **not** supported as a table in v1.5 (it is treated as a normal object; no migration/projection).
+  - Row-level `null`/unset is represented as a **sparse object**: setting a cell to `null` removes the key; if a row becomes `{}`, it is pruned from the table (treated as row delete).
+  - Schema can be declared after data exists: setting `__nas__.schema.<path>.__attr.type = "table"` validates the current value is `[]` or an array-of-objects; otherwise it errors (`Schema Type Conversion`).
   - TOON output supports tabular rendering for array-of-objects and prefers schema-driven field order; optional schema annotation is supported via `__nas__.settings.report.annotate = true`.
 - Schema completeness progress:
   - Recursive schema validation is implemented for object/array/table sub-structures (spec v1.4 alignment).
@@ -96,7 +98,7 @@
 - [x] Field order for tabular rendering: prefer schema-defined order (if available) before encounter order; document fallback behavior for missing fields / heterogeneous rows.
 - [x] `+=` row-add supports object rows and positional rows; for empty tables, positional rows require schema-provided field order (`__attr.fields_order` or schema B `__attr.fields.*`).
 - [ ] Consider supporting canonical schema A for empty-table positional `+= [..]` by deriving field order from direct schema children.
-- [ ] Update docs: `docs/NAS_with_NoSQL.md` still mentions legacy internal table JSON; replace with array-of-objects + schema-typed tables (keep `docs/patch_v1.5.md` as the delta log until spec is updated).
+- [x] Update docs: `docs/NAS_with_NoSQL.md` describes array-of-objects + schema-typed tables; legacy internal JSON is no longer described as a table representation.
 
 ## TODO (Parser & Reporting UX)
 - Parser: **do not** add multi-line value literals (keep `\\n` as a hard statement separator per spec). Instead:

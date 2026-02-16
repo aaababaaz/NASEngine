@@ -416,6 +416,7 @@ __nas__.schema.complex_table:
 **Table 级别**：
 - 类型必须是 `"table"`
 - Table 的“表”身份来自 schema：`__nas__.schema.<path>.__attr.type = "table"`
+- Schema 可后写，但不会做“隐式强制转换”：当把某路径的 `type` 设为 `"table"` 时，若该路径已存在数据，则必须是 `[]` 或 array-of-objects；否则立即报错（避免把普通 array 误当 table）。
 - 字段定义是可选的（无定义 = 动态字段）
 - 空数组 `[]` 默认视为普通 array；需要 schema `type="table"` 才能作为空表参与条件操作与 `+= [..]`
 - 字段顺序（用于 `+= [..]` 与 TOON 输出）优先级：

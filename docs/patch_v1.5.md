@@ -38,6 +38,8 @@
 - 空行（row）处理：
   - table 行使用 sparse object 表示：cell 为 `null` 时不会在 row object 中存储该 key（等价于 unset）
   - 若一次更新后某条 row 变成空对象 `{}`（所有列都被 unset），该 row 会被自动移除（视为 row-level `null` / delete）
+- Schema “后写”与类型转换约束：
+  - 允许先写数据、后补 schema；但当把 `__nas__.schema.<path>.__attr.type` 设为 `"table"` 时，若该路径已存在数据，则其必须是 `[]` 或 array-of-objects，否则立刻报错（避免把普通 array/object “强制解释为 table” 造成未定义行为）。
 
 条件路径（示例：`users[age>18].name = "Adult"`）补充规则：
 - **0 匹配不再静默**：当条件匹配 0 行时，向 trace 写入 `Warning`，语句视为 no-op。
