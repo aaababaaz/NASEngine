@@ -272,6 +272,18 @@ fn schema_table_field_order(state: &State, path: &[PathSegment]) -> Option<Vec<S
         }
     }
 
+    // Canonical A: columns are direct children under the table node.
+    if let Some(obj) = node.as_object() {
+        let fields: Vec<String> = obj
+            .keys()
+            .filter(|k| k.as_str() != "__attr")
+            .cloned()
+            .collect();
+        if !fields.is_empty() {
+            return Some(fields);
+        }
+    }
+
     None
 }
 

@@ -422,7 +422,8 @@ __nas__.schema.complex_table:
 - 字段顺序（用于 `+= [..]` 与 TOON 输出）优先级：
   1) `__nas__.schema.<path>.__attr.fields_order`
   2) `__nas__.schema.<path>.__attr.fields` 的 key 顺序（兼容写法）
-  3) 现有行的 key 先后顺序（first-seen）
+  3) canonical A：`__nas__.schema.<path>.<field>` 的直接子节点顺序（排除 `__attr`）
+  4) 现有行的 key 先后顺序（first-seen）
 
 **字段级别**：
 - 每个字段可以有类型约束（`type`）

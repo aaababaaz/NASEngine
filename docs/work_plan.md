@@ -96,8 +96,8 @@
 - [x] TOON renders array-of-objects as tabular arrays (`key[N]{fields}: ...`) when rows are homogeneous and fields are primitive (see `tests/toon_output_tests.rs`).
 - [x] Remove legacy `{"__type":"table","fields","rows"}` table handling from engine + formatters; treat it as a normal object everywhere.
 - [x] Field order for tabular rendering: prefer schema-defined order (if available) before encounter order; document fallback behavior for missing fields / heterogeneous rows.
-- [x] `+=` row-add supports object rows and positional rows; for empty tables, positional rows require schema-provided field order (`__attr.fields_order` or schema B `__attr.fields.*`).
-- [ ] Consider supporting canonical schema A for empty-table positional `+= [..]` by deriving field order from direct schema children.
+- [x] `+=` row-add supports object rows and positional rows; for empty tables, positional rows require schema-provided field order.
+- [x] Empty-table positional `+= [..]` derives field order from schema (priority: `fields_order` > `__attr.fields` > canonical A direct children).
 - [x] Update docs: `docs/NAS_with_NoSQL.md` describes array-of-objects + schema-typed tables; legacy internal JSON is no longer described as a table representation.
 
 ## TODO (Parser & Reporting UX)
