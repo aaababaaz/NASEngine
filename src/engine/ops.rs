@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use super::path::{delete_at_path, get_mut_path, get_path_val, set_create_path, span_to_loc};
 use super::schema::{get_schema_node, schema_declares_table, validate_write};
-use super::table::looks_like_table_nonempty;
+use super::table::{is_table, looks_like_table_nonempty};
 use super::State;
 
 pub(super) fn exec_assign(
@@ -32,6 +32,33 @@ pub(super) fn exec_assign_schema(
     span: Span,
     source: &Source<&str>,
 ) -> Result<(), NasError> {
+    // v1.5: schema can be defined after data exists. When setting `type="table"`,
+    // require that the existing value (if any) is an array-of-objects; otherwise error immediately.
+    if path.len() >= 4
+        && super::path::seg_str(&path[path.len() - 2]) == "__attr"
+        && super::path::seg_str(&path[path.len() - 1]) == "type"
+    {
+        if let JsonValue::String(t) = &value {
+            if t == "table" {
+                let data_path = &path[2..path.len() - 2];
+                if let Some(existing) = get_path_val(state, data_path) {
+                    if !existing.is_null() && !is_table(Some(existing)) {
+                        return Err(NasError::single(ConstraintViolation {
+                            expected: Evidence::Constraint(
+                                "array-of-objects (table) when schema type=table".to_string(),
+                            ),
+                            found: Evidence::Value(Value(existing.clone())),
+                            context: Context::Execution("Schema Type Conversion".to_string()),
+                            location: span_to_loc(span, source),
+                            source_line: None,
+                            current_context: None,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
     // Schema is stored under `__nas__.schema` as an object tree. Array template indices like
     // `.0` / `[0]` are represented as string keys ("0"), not JSON arrays.
     let mut normalized = Vec::with_capacity(path.len());

@@ -431,6 +431,8 @@ fn apply_table_op_mut(
                 }
             }
         }
+        // If a row becomes completely empty (all cells are null/unset), treat it as deleted.
+        rows.retain(|row_val| row_val.as_object().map(|o| !o.is_empty()).unwrap_or(true));
         return Ok(true);
     }
 
@@ -582,6 +584,8 @@ fn apply_table_op_mut(
         }
     }
 
+    // If a row becomes completely empty (all cells are null/unset), treat it as deleted.
+    rows.retain(|row_val| row_val.as_object().map(|o| !o.is_empty()).unwrap_or(true));
     Ok(true)
 }
 

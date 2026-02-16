@@ -34,7 +34,10 @@
   - `__nas__.schema.<path>.__attr.fields_order = ["id","name",...]`（若未显式定义；字段顺序来自 `@TABLE{...}`）
 - 空数组歧义（array vs table）：
   - 对 `+=`：若目标是空数组，默认按 **array push** 处理；只有 schema 显式 `type="table"` 时才按 “table row add” 处理。
-  - 对条件路径 `path[cond]...`：若 `path` 是空数组且 schema 未声明 table，则视为 **Not a Table**（避免把普通 list 误当 table 而 silent no-op）。
+- 对条件路径 `path[cond]...`：若 `path` 是空数组且 schema 未声明 table，则视为 **Not a Table**（避免把普通 list 误当 table 而 silent no-op）。
+- 空行（row）处理：
+  - table 行使用 sparse object 表示：cell 为 `null` 时不会在 row object 中存储该 key（等价于 unset）
+  - 若一次更新后某条 row 变成空对象 `{}`（所有列都被 unset），该 row 会被自动移除（视为 row-level `null` / delete）
 
 条件路径（示例：`users[age>18].name = "Adult"`）补充规则：
 - **0 匹配不再静默**：当条件匹配 0 行时，向 trace 写入 `Warning`，语句视为 no-op。

@@ -735,6 +735,7 @@ fn execute_condition_delete(
 **关键点**：
 - Table 不使用数据标签（如 `__type`）来区分；避免 table/object 歧义
 - `{"__type":"table","fields","rows"}` 在 v1.5 中只是普通 object（不按 table 解释）
+- Table 行是 **sparse object**：cell 为 `null` 等价于 unset（row 中不存该 key）；若一条 row 被 unset 到空对象 `{}`，该 row 会被自动移除（视为 row-level delete）
 
 ### 9.2 字段顺序（`fields_order`）
 
