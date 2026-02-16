@@ -105,8 +105,7 @@ fn test_e2e_exact_spacing_in_ident() {
         output.error
     );
 
-    let final_state = output.final_state.unwrap();
-    let json_val = final_state.to_json();
+    let json_val = output.final_state.to_json();
 
     // Verify correct nesting and key existence with exact spaces
     let role = json_val.get("角色").expect("Root key '角色' missing");
@@ -138,7 +137,7 @@ fn test_e2e_hash_ident() {
     };
     let output = execute(input);
     assert!(output.error.is_none());
-    let json_val = output.final_state.unwrap().to_json();
+    let json_val = output.final_state.to_json();
     assert_eq!(
         json_val
             .get("NPC角色")

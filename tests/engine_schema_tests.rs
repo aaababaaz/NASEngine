@@ -8,7 +8,7 @@ fn test_schema_const_validation() {
         script: script.to_string(),
         initial_state: state,
     });
-    let state1 = out1.final_state.unwrap();
+    let state1 = out1.final_state;
 
     let out2 = execute(ExecutionInput {
         script: "user.ID = 456".to_string(),
@@ -25,7 +25,7 @@ fn test_schema_type_validation() {
         script: script.to_string(),
         initial_state: state,
     });
-    let state1 = out1.final_state.unwrap();
+    let state1 = out1.final_state;
 
     let out2 = execute(ExecutionInput {
         script: "user.age = \"ten\"".to_string(),

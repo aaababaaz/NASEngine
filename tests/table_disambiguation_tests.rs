@@ -33,7 +33,7 @@ x = 1
     });
 
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
-    let state = out.final_state.expect("final_state should exist");
+    let state = &out.final_state;
     assert_eq!(state.to_json().get("x").and_then(|v| v.as_f64()), Some(1.0));
 
     let warned = out.trace.iter().any(|e| {

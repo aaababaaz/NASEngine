@@ -60,7 +60,7 @@ pub struct ExecutionInput {
 
 #[derive(Debug)]
 pub struct ExecutionOutput {
-    pub final_state: Option<State>,
+    pub final_state: State,
     pub error: Option<NasError>,
     pub diff: Option<StateDiff>,
     pub trace: Vec<TraceEvent>,

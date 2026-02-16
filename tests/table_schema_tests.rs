@@ -107,8 +107,7 @@ users += ["Bob", 15]
         "Execution failed: {:?}",
         output.error
     );
-    let state = output.final_state.unwrap();
-    let json_val = state.to_json();
+    let json_val = output.final_state.to_json();
     let users = json_val.get("users").unwrap().as_array().unwrap();
     assert_eq!(users.len(), 2);
     let row = users[1].as_object().unwrap();
@@ -138,8 +137,7 @@ users += ["Bob", 15]
         "Execution failed: {:?}",
         output.error
     );
-    let state = output.final_state.unwrap();
-    let json_val = state.to_json();
+    let json_val = output.final_state.to_json();
     let users = json_val.get("users").unwrap().as_array().unwrap();
     assert_eq!(users.len(), 1);
     let row = users[0].as_object().unwrap();

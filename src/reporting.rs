@@ -58,33 +58,30 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     }
 
     // Settings
-    let (compact_mode, output_format, annotate_mode, force_tabular_arrays) =
-        if let Some(state) = &output.final_state {
-            let json = state.to_full_json();
-            let settings = json.get("__nas__").and_then(|n| n.get("settings"));
-            let report = settings.and_then(|s| s.get("report"));
-            let toon = settings.and_then(|s| s.get("toon"));
-            let compact = report
-                .and_then(|r| r.get("compact"))
-                .and_then(|c| c.as_bool())
-                .unwrap_or(false);
-            let format = report
-                .and_then(|r| r.get("format"))
-                .and_then(|f| f.as_str())
-                .unwrap_or("jsonc")
-                .to_string();
-            let annotate = report
-                .and_then(|r| r.get("annotate"))
-                .and_then(|a| a.as_bool())
-                .unwrap_or(false);
-            let force_tabular = toon
-                .and_then(|t| t.get("force_tabular_arrays"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            (compact, format, annotate, force_tabular)
-        } else {
-            (false, "jsonc".to_string(), false, true)
-        };
+    let (compact_mode, output_format, annotate_mode, force_tabular_arrays) = {
+        let json = output.final_state.to_full_json();
+        let settings = json.get("__nas__").and_then(|n| n.get("settings"));
+        let report = settings.and_then(|s| s.get("report"));
+        let toon = settings.and_then(|s| s.get("toon"));
+        let compact = report
+            .and_then(|r| r.get("compact"))
+            .and_then(|c| c.as_bool())
+            .unwrap_or(false);
+        let format = report
+            .and_then(|r| r.get("format"))
+            .and_then(|f| f.as_str())
+            .unwrap_or("jsonc")
+            .to_string();
+        let annotate = report
+            .and_then(|r| r.get("annotate"))
+            .and_then(|a| a.as_bool())
+            .unwrap_or(false);
+        let force_tabular = toon
+            .and_then(|t| t.get("force_tabular_arrays"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        (compact, format, annotate, force_tabular)
+    };
 
     let config = Config::default()
         .with_compact(compact_mode)
@@ -111,32 +108,25 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     }
 
     // 3. Current State
-    if let Some(state) = &output.final_state {
-        writeln!(&mut buffer, "\n=== Current State ===").unwrap();
-        if output_format == "toon" {
-            let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
-            let toon_options = ToonOptions {
-                annotate: annotate_mode,
-                force_tabular_arrays,
-            };
-            writeln!(
-                &mut buffer,
-                "{}",
-                ToonFormatter::format_with_schema_options(
-                    &state.to_json(),
-                    schema_root,
-                    toon_options
-                )
-            )
-            .unwrap();
-        } else {
-            // Default JSONC
-            let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
-            let jsonc = state_to_jsonc(&state.to_json(), schema_root, 0);
-            writeln!(&mut buffer, "{}", jsonc).unwrap();
-        }
+    let state = &output.final_state;
+    writeln!(&mut buffer, "\n=== Current State ===").unwrap();
+    if output_format == "toon" {
+        let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
+        let toon_options = ToonOptions {
+            annotate: annotate_mode,
+            force_tabular_arrays,
+        };
+        writeln!(
+            &mut buffer,
+            "{}",
+            ToonFormatter::format_with_schema_options(&state.to_json(), schema_root, toon_options)
+        )
+        .unwrap();
     } else {
-        writeln!(&mut buffer, "\n=== Current State (Unavailable) ===").unwrap();
+        // Default JSONC
+        let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
+        let jsonc = state_to_jsonc(&state.to_json(), schema_root, 0);
+        writeln!(&mut buffer, "{}", jsonc).unwrap();
     }
 
     String::from_utf8_lossy(&buffer).to_string()

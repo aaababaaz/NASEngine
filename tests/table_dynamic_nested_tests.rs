@@ -19,8 +19,7 @@ users[age>30].senior = true
         output.error
     );
 
-    let state = output.final_state.expect("final_state should exist");
-    let json = state.to_json();
+    let json = output.final_state.to_json();
     let users = json.get("users").expect("users missing");
     let rows = users.as_array().expect("users should be an array");
     assert_eq!(rows.len(), 2);
@@ -75,8 +74,7 @@ mem[key="npc:guard"].meta.confidence = 0.9
         output.error
     );
 
-    let state = output.final_state.expect("final_state should exist");
-    let json = state.to_json();
+    let json = output.final_state.to_json();
     let mem = json.get("mem").expect("mem missing");
     let rows = mem.as_array().expect("mem should be an array");
     let row0 = rows[0].as_object().expect("row0 not object");
@@ -105,8 +103,7 @@ npcs[id=1].loot[item="Potion"].qty += 1
         output.error
     );
 
-    let state = output.final_state.expect("final_state should exist");
-    let json = state.to_json();
+    let json = output.final_state.to_json();
     let npcs = json.get("npcs").expect("npcs missing");
     let rows = npcs.as_array().expect("npcs should be an array");
     let row0 = rows[0].as_object().expect("row0 not object");
@@ -142,8 +139,10 @@ x = 1
         "Expected no error because inner condition matches 0 rows. Got: {:?}",
         output.error
     );
-    let state = output.final_state.expect("final_state should exist");
-    assert_eq!(state.to_json().get("x").and_then(|v| v.as_f64()), Some(1.0));
+    assert_eq!(
+        output.final_state.to_json().get("x").and_then(|v| v.as_f64()),
+        Some(1.0)
+    );
 
     let warned = output.trace.iter().any(|e| {
         matches!(

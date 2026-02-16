@@ -100,8 +100,7 @@ fn test_strict_nested_table_execution() {
     let output = execute(input);
     assert!(output.error.is_none());
 
-    let state = output.final_state.unwrap();
-    let json = state.to_json();
+    let json = output.final_state.to_json();
     let data = json.get("data").expect("data missing").as_array().unwrap();
     assert_eq!(data.len(), 1);
     let row0 = data[0].as_object().unwrap();
@@ -147,7 +146,7 @@ fn test_strict_unicode_table_execution() {
     };
     let output = execute(input);
     assert!(output.error.is_none());
-    let json = output.final_state.unwrap().to_json();
+    let json = output.final_state.to_json();
     let table = json.get("用户").unwrap().as_array().unwrap();
     assert_eq!(
         table[0].as_object().unwrap().get("姓名").unwrap(),

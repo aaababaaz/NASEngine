@@ -14,7 +14,7 @@ t[id=3].id = null
     });
     assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
 
-    let json_state = out.final_state.unwrap().to_json();
+    let json_state = out.final_state.to_json();
     let rows = json_state.get("t").unwrap().as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0], json!({"id": 2.0, "name": "alice"}));

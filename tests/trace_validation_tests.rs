@@ -8,7 +8,7 @@ fn test_trace_validation() {
         script: setup_script.to_string(),
         initial_state: State::new(),
     });
-    let initial_state = setup_out.final_state.expect("Setup failed");
+    let initial_state = setup_out.final_state;
 
     let script = r#"
 a = 200

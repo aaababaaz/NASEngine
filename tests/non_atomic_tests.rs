@@ -8,7 +8,7 @@ fn test_mixed_valid_and_invalid_execution() {
         script: setup_script.to_string(),
         initial_state: State::new(),
     });
-    let initial_state = setup_out.final_state.expect("Setup failed");
+    let initial_state = setup_out.final_state;
 
     // Phase 2: Run test
     let script = r#"
@@ -64,22 +64,18 @@ d = 300
     let output = execute(input);
 
     // Verify State
-    if let Some(state) = &output.final_state {
-        let json = state.to_json();
-        println!("DEBUG: Final state: {}", json);
-        assert_eq!(json["a"], 200.0, "Root assignment a=200 failed");
-        assert_eq!(json["d"], 300.0, "Root assignment d=300 failed");
-        assert_eq!(
-            json["b"]["c"]["s"]["o"], "gg",
-            "Nested assignment o=\"gg\" failed"
-        );
-        assert_eq!(
-            json["b"]["c"]["a"]["z"]["e"], 3.0,
-            "Nested assignment e=3 inside z inside a failed"
-        );
-    } else {
-        panic!("Final state is None (Execution failed atomically?)");
-    }
+    let json = output.final_state.to_json();
+    println!("DEBUG: Final state: {}", json);
+    assert_eq!(json["a"], 200.0, "Root assignment a=200 failed");
+    assert_eq!(json["d"], 300.0, "Root assignment d=300 failed");
+    assert_eq!(
+        json["b"]["c"]["s"]["o"], "gg",
+        "Nested assignment o=\"gg\" failed"
+    );
+    assert_eq!(
+        json["b"]["c"]["a"]["z"]["e"], 3.0,
+        "Nested assignment e=3 inside z inside a failed"
+    );
 
     // Verify Trace
     let failures: Vec<_> = output

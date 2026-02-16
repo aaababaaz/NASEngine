@@ -149,8 +149,7 @@ fn test_table_execution_update() {
         output.error
     );
 
-    let state = output.final_state.unwrap();
-    let json = state.to_json();
+    let json = output.final_state.to_json();
     let rows = json.get("npcs").unwrap().as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["id"].as_f64(), Some(1.0));

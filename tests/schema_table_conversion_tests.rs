@@ -16,7 +16,7 @@ data[id=2].name = "Bob"
     });
     assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
 
-    let json_state = out.final_state.unwrap().to_json();
+    let json_state = out.final_state.to_json();
     let rows = json_state.get("data").unwrap().as_array().unwrap();
     assert_eq!(rows[0]["id"], json!(1.0));
     assert_eq!(rows[1]["id"], json!(2.0));

@@ -13,8 +13,7 @@ users = @TABLE{id, age}: [1, 20]
     });
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
 
-    let state = out.final_state.expect("final_state should exist");
-    let full = state.to_full_json();
+    let full = out.final_state.to_full_json();
 
     assert_eq!(
         full["__nas__"]["schema"]["users"]["__attr"]["type"],
@@ -40,8 +39,7 @@ users = @TABLE{id, age}: [1, 20]
     });
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
 
-    let state = out.final_state.expect("final_state should exist");
-    let full = state.to_full_json();
+    let full = out.final_state.to_full_json();
 
     assert_eq!(
         full["__nas__"]["schema"]["users"]["__attr"]["fields_order"],

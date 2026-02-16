@@ -8,7 +8,7 @@ fn test_engine_object_assignment() {
         script: "user.name = \"Alice\"".to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     assert_eq!(
         final_s.0.get("user").unwrap().get("name").unwrap(),
         &JsonValue::String("Alice".to_string())
@@ -23,7 +23,7 @@ fn test_engine_array_assignment_and_structure() {
         script: script.to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     let items = final_s.0.get("items").unwrap().as_array().unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -35,7 +35,7 @@ fn test_engine_nested_array_assignment() {
         script: "matrix[0].val = 100".to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     let matrix = final_s.0.get("matrix").unwrap().as_array().unwrap();
     assert_eq!(matrix[0].get("val").unwrap().as_f64(), Some(100.0));
 }
@@ -47,7 +47,7 @@ fn test_engine_array_dot_syntax() {
         script: "scores.0 = 99".to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     let scores = final_s.0.get("scores").unwrap().as_array().unwrap();
     assert_eq!(scores[0].as_f64(), Some(99.0));
 }

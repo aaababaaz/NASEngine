@@ -19,7 +19,7 @@ x = 1
         output.error
     );
 
-    let state = output.final_state.expect("final_state should exist");
+    let state = &output.final_state;
     assert_eq!(state.to_json().get("x").and_then(|v| v.as_f64()), Some(1.0));
 
     let warned = output.trace.iter().any(|e| {
@@ -54,7 +54,7 @@ x = 1
         output.error
     );
 
-    let state = output.final_state.expect("final_state should exist");
+    let state = &output.final_state;
     assert_eq!(state.to_json().get("x").and_then(|v| v.as_f64()), Some(1.0));
 
     let warned = output.trace.iter().any(|e| {
@@ -89,6 +89,6 @@ x = 1
     );
 
     // Default mode is atomic; later statements should not execute.
-    let state = output.final_state.expect("final_state should exist");
+    let state = &output.final_state;
     assert!(state.to_json().get("x").is_none(), "x should not be set");
 }

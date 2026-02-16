@@ -168,7 +168,7 @@ fn test_complete_tdd_basic_assignment() {
 
     let output = execute(input);
     assert!(output.error.is_none());
-    let final_state = output.final_state.unwrap();
+    let final_state = output.final_state;
 
     // Use floats for JSON number comparison
     assert_eq!(
@@ -322,8 +322,7 @@ fn test_complete_tdd_v12_schema_assignment() {
     let output = execute(input);
     assert!(output.error.is_none());
 
-    let final_state = output.final_state.unwrap();
-    let full_json = final_state.to_full_json();
+    let full_json = output.final_state.to_full_json();
 
     assert_eq!(
         full_json["__nas__"]["schema"]["user"]["__attr"]["constraint"],
@@ -349,8 +348,7 @@ config.value = 20"#;
     };
 
     let output = execute(input);
-    let state = output.final_state.expect("final_state should exist");
-    let full = state.to_full_json();
+    let full = output.final_state.to_full_json();
     assert_eq!(
         full["__nas__"]["schema"]["config"]["value"]["__attr"]["constraint"], "required,const",
         "schema constraint should update immediately"
@@ -432,7 +430,7 @@ fn test_complete_tdd_nested_context_block() {
     let output = execute(input);
     assert!(output.error.is_none());
 
-    let final_state = output.final_state.unwrap();
+    let final_state = output.final_state;
     // Use floats
     assert_eq!(
         final_state.to_json(),
@@ -492,7 +490,7 @@ fn test_complete_tdd_unicode_support() {
     let output = execute(input);
     assert!(output.error.is_none());
 
-    let final_state = output.final_state.unwrap();
+    let final_state = output.final_state;
     // Use floats
     assert_eq!(
         final_state.to_json(),

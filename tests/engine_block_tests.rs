@@ -15,7 +15,7 @@ role:
         script: script.to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     let role = final_s.0.get("role").unwrap();
     assert_eq!(
         role.get("name").unwrap(),
@@ -39,7 +39,7 @@ items[0]:
         script: script.to_string(),
         initial_state: state,
     });
-    let final_s = out.final_state.unwrap();
+    let final_s = out.final_state;
     let items = final_s.0.get("items").unwrap().as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].get("id").unwrap(), "sword");

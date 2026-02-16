@@ -232,7 +232,7 @@ fn test_execution_table_update_condition() {
         initial_state,
     });
     assert!(setup_out.error.is_none());
-    let state = setup_out.final_state.unwrap();
+    let state = setup_out.final_state;
 
     let script = "users[age > 18].name = \"Adult\"";
     let out = execute(ExecutionInput {
@@ -241,8 +241,7 @@ fn test_execution_table_update_condition() {
     });
     assert!(out.error.is_none());
 
-    let final_state = out.final_state.unwrap();
-    let json = final_state.to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("users").unwrap().as_array().unwrap();
 
     assert_eq!(rows[0]["name"], json!("Adult"));
@@ -258,7 +257,7 @@ fn test_execution_complex_condition() {
         script: setup_script.to_string(),
         initial_state,
     });
-    let state = setup_out.final_state.unwrap();
+    let state = setup_out.final_state;
 
     // age > 18 AND status = "active"
     let script = "users[age > 18 AND status = \"active\"].id = 999";
@@ -268,8 +267,7 @@ fn test_execution_complex_condition() {
     });
     assert!(out.error.is_none());
 
-    let final_state = out.final_state.unwrap();
-    let json = final_state.to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("users").unwrap().as_array().unwrap();
 
     // Row 1: 20, active -> match -> id=999
@@ -292,11 +290,11 @@ fn test_execution_condition_symbol_ops_precedence() {
     let script = "t[a=1 && b=2 || c=3].flag = true";
     let out = execute(ExecutionInput {
         script: script.to_string(),
-        initial_state: setup_out.final_state.unwrap(),
+        initial_state: setup_out.final_state,
     });
     assert!(out.error.is_none());
 
-    let json = out.final_state.unwrap().to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("t").unwrap().as_array().unwrap();
 
     let row0 = rows[0].as_object().unwrap();
@@ -320,11 +318,11 @@ fn test_execution_condition_parentheses_precedence() {
     let script = "t[(a=1 OR b=2) AND c=3].hit = true";
     let out = execute(ExecutionInput {
         script: script.to_string(),
-        initial_state: setup_out.final_state.unwrap(),
+        initial_state: setup_out.final_state,
     });
     assert!(out.error.is_none());
 
-    let json = out.final_state.unwrap().to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("t").unwrap().as_array().unwrap();
 
     let row0 = rows[0].as_object().unwrap();
@@ -348,11 +346,11 @@ fn test_execution_condition_unicode_field() {
     let script = "t[状态🔥 = \"active\"].flag = true";
     let out = execute(ExecutionInput {
         script: script.to_string(),
-        initial_state: setup_out.final_state.unwrap(),
+        initial_state: setup_out.final_state,
     });
     assert!(out.error.is_none());
 
-    let json = out.final_state.unwrap().to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("t").unwrap().as_array().unwrap();
     assert_eq!(rows[0].as_object().unwrap().get("flag"), Some(&json!(true)));
     assert_eq!(rows[1].as_object().unwrap().get("flag"), None);
@@ -371,11 +369,11 @@ fn test_execution_condition_dotted_field_path() {
     let script = "mem[meta.confidence > 0.5].ok = true";
     let out = execute(ExecutionInput {
         script: script.to_string(),
-        initial_state: setup_out.final_state.unwrap(),
+        initial_state: setup_out.final_state,
     });
     assert!(out.error.is_none());
 
-    let json = out.final_state.unwrap().to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("mem").unwrap().as_array().unwrap();
     assert_eq!(rows[0].as_object().unwrap().get("ok"), Some(&json!(true)));
     assert_eq!(rows[1].as_object().unwrap().get("ok"), None);
@@ -393,7 +391,7 @@ fn test_execution_unknown_condition_field_errors() {
     let script = "t[b=1].x = 1";
     let out = execute(ExecutionInput {
         script: script.to_string(),
-        initial_state: setup_out.final_state.unwrap(),
+        initial_state: setup_out.final_state,
     });
     let err = out.error.expect("Expected error");
     assert!(matches!(
@@ -410,7 +408,7 @@ fn test_execution_table_delete_condition() {
         script: setup_script.to_string(),
         initial_state,
     });
-    let state = setup_out.final_state.unwrap();
+    let state = setup_out.final_state;
 
     let script = "users[age < 18] = null";
     let out = execute(ExecutionInput {
@@ -419,8 +417,7 @@ fn test_execution_table_delete_condition() {
     });
     assert!(out.error.is_none());
 
-    let final_state = out.final_state.unwrap();
-    let json = final_state.to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("users").unwrap().as_array().unwrap();
 
     assert_eq!(rows.len(), 2);
@@ -436,7 +433,7 @@ fn test_execution_table_increment_condition() {
         script: setup_script.to_string(),
         initial_state,
     });
-    let state = setup_out.final_state.unwrap();
+    let state = setup_out.final_state;
 
     let script = "items[qty < 10].qty += 5";
     let out = execute(ExecutionInput {
@@ -445,8 +442,7 @@ fn test_execution_table_increment_condition() {
     });
     assert!(out.error.is_none());
 
-    let final_state = out.final_state.unwrap();
-    let json = final_state.to_json();
+    let json = out.final_state.to_json();
     let rows = json.get("items").unwrap().as_array().unwrap();
 
     assert_eq!(rows[0]["qty"], json!(10.0));

@@ -35,7 +35,7 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
         if atomic {
             let diff = compute_diff(&input.initial_state.to_json(), &state.to_json());
             return ExecutionOutput {
-                final_state: Some(state),
+                final_state: state,
                 error: Some(NasError { violations }),
                 diff: Some(diff),
                 trace,
@@ -83,13 +83,13 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
 
     match exec_res {
         Ok(_) => ExecutionOutput {
-            final_state: Some(state),
+            final_state: state,
             error: final_error,
             diff: Some(diff),
             trace,
         },
         Err(_) => ExecutionOutput {
-            final_state: Some(state),
+            final_state: state,
             error: final_error,
             diff: Some(diff),
             trace,

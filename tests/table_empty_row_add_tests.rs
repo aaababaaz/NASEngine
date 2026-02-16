@@ -14,8 +14,7 @@ users += [1, 20]
     });
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
 
-    let state = out.final_state.expect("final_state should exist");
-    let json_state = state.to_json();
+    let json_state = out.final_state.to_json();
     let users = json_state
         .get("users")
         .and_then(|v| v.as_array())
@@ -42,8 +41,7 @@ users += [1, 20]
     });
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
 
-    let state = out.final_state.expect("final_state should exist");
-    let json_state = state.to_json();
+    let json_state = out.final_state.to_json();
     let users = json_state
         .get("users")
         .and_then(|v| v.as_array())

@@ -11,7 +11,7 @@ fn test_stateless_execution_basic() {
     let output = execute(input);
 
     assert!(output.error.is_none());
-    let state = output.final_state.unwrap();
+    let state = output.final_state;
     assert_eq!(state.0.get("x").unwrap().as_f64(), Some(10.0));
 
     // Check diff
@@ -26,13 +26,13 @@ fn test_stateless_persistence() {
         script: "x = 1".to_string(),
         initial_state: state0,
     });
-    let state1 = out1.final_state.unwrap();
+    let state1 = out1.final_state;
 
     let out2 = execute(ExecutionInput {
         script: "x += 1".to_string(),
         initial_state: state1.clone(),
     });
-    let state2 = out2.final_state.unwrap();
+    let state2 = out2.final_state;
 
     assert_eq!(state2.0.get("x").unwrap().as_f64(), Some(2.0));
 
@@ -41,16 +41,7 @@ fn test_stateless_persistence() {
         script: "x += 1".to_string(),
         initial_state: state1,
     });
-    assert_eq!(
-        out2_replay
-            .final_state
-            .unwrap()
-            .0
-            .get("x")
-            .unwrap()
-            .as_f64(),
-        Some(2.0)
-    );
+    assert_eq!(out2_replay.final_state.0.get("x").unwrap().as_f64(), Some(2.0));
 }
 
 #[test]
@@ -79,7 +70,7 @@ fn test_schema_validation() {
         script: schema_script.to_string(),
         initial_state: state,
     });
-    let state_with_schema = out1.final_state.unwrap();
+    let state_with_schema = out1.final_state;
 
     let out_valid = execute(ExecutionInput {
         script: "user.age = 25".to_string(),
@@ -110,7 +101,7 @@ fn test_state_diff_logic() {
     if let Some(e) = &out1.error {
         panic!("Setup failed: {}", e);
     }
-    let state1 = out1.final_state.unwrap();
+    let state1 = out1.final_state;
 
     // Modification script (Left-aligned)
     let mod_script = "x = 10\ny = null\nz += 20\nnew_field = \"hi\"";

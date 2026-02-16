@@ -23,7 +23,9 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
 
     let report = create_report(&output, script);
 
-    let formatted_state = output.final_state.as_ref().map(|state| {
+    let formatted_state = {
+        let state = &output.final_state;
+
         // Retrieve schema + settings for formatting if available.
         let full_json = state.to_full_json();
         let nas = full_json.get("__nas__");
@@ -58,7 +60,7 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
             // Default JSONC
             state_to_jsonc(&state.to_json(), schema, 0)
         }
-    });
+    };
 
     // --- Step-by-step serialization for debugging ---
 
@@ -79,7 +81,7 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
             "git_dirty": version::git_is_dirty(),
             "build_id": version::BUILD_ID,
         },
-        "final_state": output.final_state.map(|s| s.to_full_json().clone()),
+        "final_state": output.final_state.to_full_json(),
         "diff": serializable_diff,
         "error": output.error,
         "formatted_state": formatted_state,

@@ -24,8 +24,7 @@ a.b.c = 3
         err
     );
 
-    let state = out.final_state.expect("final_state should exist");
-    assert_eq!(state.to_json()["a"]["b"], json!(2.0));
+    assert_eq!(out.final_state.to_json()["a"]["b"], json!(2.0));
 }
 
 #[test]
@@ -41,8 +40,7 @@ a.b = []
     });
 
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
-    let state = out.final_state.expect("final_state should exist");
-    let b = &state.to_json()["a"]["b"];
+    let b = &out.final_state.to_json()["a"]["b"];
     assert!(b.is_array(), "Expected array, got: {}", b);
     assert_eq!(b.as_array().unwrap().len(), 0);
 }
@@ -84,9 +82,7 @@ mem[key="npc:guard"].meta.confidence = 0.9
     });
 
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
-    let state = out.final_state.expect("final_state should exist");
-
-    let json = state.to_json();
+    let json = out.final_state.to_json();
     let mem_rows = json["mem"].as_array().expect("mem should be an array");
     let row0 = mem_rows[0].as_object().expect("row0 not object");
     let meta = row0
