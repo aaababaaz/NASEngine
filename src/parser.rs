@@ -264,11 +264,19 @@ where
                     let is_possible_multiline_literal = has_open
                         && !has_close
                         && matches!(last_non_comment, Some(Token::LBrace | Token::LBracket));
+                    let has_comparison_op = tokens.iter().any(|t| {
+                        matches!(
+                            t,
+                            Token::EqEq | Token::Ne | Token::Gt | Token::Lt | Token::Ge | Token::Le
+                        )
+                    });
 
                     let msg = if is_key_colon {
                         format!("POSSIBLE_EMPTY_BLOCK: {}", text)
                     } else if is_possible_multiline_literal {
                         format!("POSSIBLE_MULTILINE_LITERAL: {}", text)
+                    } else if has_comparison_op {
+                        format!("POSSIBLE_CONDITION_EXPR_STMT: {}", text)
                     } else {
                         format!("Unrecognized syntax: `{}`.", text)
                     };

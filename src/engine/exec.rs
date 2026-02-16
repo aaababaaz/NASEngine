@@ -162,6 +162,31 @@ fn execute_block<'a>(
                 continue;
             }
 
+            if msg.starts_with("POSSIBLE_CONDITION_EXPR_STMT:") {
+                let code = msg
+                    .strip_prefix("POSSIBLE_CONDITION_EXPR_STMT: ")
+                    .unwrap_or("?");
+                let violation = ConstraintViolation {
+                    expected: Evidence::Operation("Assignment or block".to_string()),
+                    found: Evidence::Token("Condition expression".to_string()),
+                    context: Context::Parsing(format!(
+                        "Condition expressions are only valid inside table[cond]. NAS does not support standalone condition statements or value expressions (e.g. `a.b.c == 20`). Use assignment (`path = value`) or a conditional update (`table[cond].field = value`). Offending line: `{}`.",
+                        code
+                    )),
+                    location: loc,
+                    source_line,
+                    current_context: Some(context_str),
+                };
+                trace.push(TraceEvent::Failure(violation.clone()));
+                violations.push(violation);
+                if atomic {
+                    return Err(NasError {
+                        violations: violations.clone(),
+                    });
+                }
+                continue;
+            }
+
             let violation = ConstraintViolation {
                 expected: Evidence::Operation("Valid Statement (Assignment or Block)".to_string()),
                 found: Evidence::Token("Invalid Sequence".to_string()),
