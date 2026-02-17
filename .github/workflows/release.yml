@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: jetli/wasm-pack-action@v0.4.0
+
+      - name: Verify tag matches Cargo.toml version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          CRATE_VERSION="$(grep -E '^version\\s*=\\s*\"' Cargo.toml | head -n1 | sed -E 's/.*\"([0-9.]+)\".*/\\1/')"
+          echo "tag=$TAG crate=$CRATE_VERSION"
+          if [[ "$TAG" != "$CRATE_VERSION" ]]; then
+            echo "ERROR: tag (v$TAG) does not match Cargo.toml version ($CRATE_VERSION)"
+            exit 1
+          fi
+
+      - name: Test (workspace)
+        run: cargo test --workspace
+
+      - name: Build wasm pkg (nas-wasm-bridge/pkg)
+        run: cd nas-wasm-bridge && wasm-pack build --target web
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: nas-runner/package-lock.json
+
+      - name: Install runner deps
+        run: cd nas-runner && npm ci
+
+      - name: Build runner bundle
+        run: cd nas-runner && node build.js
+
+      - name: Build nas_engine binary (release)
+        run: cargo build --release
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p release
+
+          cp target/release/nas_engine "release/nas_engine-${TAG}-x86_64-unknown-linux-gnu"
+          cp nas-runner/dist/nas_runner.bundle.js "release/nas_runner.bundle-${TAG}.js"
+          (cd nas-wasm-bridge && zip -r "../release/nas_wasm_bridge_pkg-${TAG}.zip" pkg)
+
+          (cd release && sha256sum * > SHA256SUMS)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*

@@ -8,5 +8,6 @@ Cargo.lock
 /nas-runner/dist
 /nas-runner/wasm_base64.txt
 /nas-runner/node_modules/
+/nas-wasm-bridge/pkg/
 /JS-Slash-Runner
 /MagVarUpdate
