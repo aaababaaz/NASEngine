@@ -147,7 +147,9 @@
   - `nas-runner/dev_tools/live_test_driver.mjs`: attaches to a running SillyTavern tab and inserts a message, then asserts `__nas_state__` + `nas_engine` writes via `TavernHelper`.
 
 ### Commands
-- Rebuild WASM `pkg/` (no `wasm-pack` required):
+- Rebuild WASM `pkg/` (preferred):
+  - `cd nas-wasm-bridge && wasm-pack build --target web` (if `wasm-pack` is not on `PATH`, use `$HOME/.cargo/bin/wasm-pack`)
+- Manual rebuild (no `wasm-pack`):
   - `cargo build -p nas-wasm-bridge --target wasm32-unknown-unknown --release`
   - `wasm-bindgen --target web --out-dir nas-wasm-bridge/pkg --out-name nas_wasm_bridge target/wasm32-unknown-unknown/release/nas_wasm_bridge.wasm`
 - Build runner bundle: `cd nas-runner && node build.js`
