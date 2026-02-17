@@ -52,7 +52,10 @@ users = [{"name":"Alice","age":30},{"name":"Bob"}]
     );
     assert!(
         out.trace.iter().any(|e| match e {
-            TraceEvent::Failure(v) => v.context.to_string().contains("Missing required: users.age"),
+            TraceEvent::Failure(v) => v
+                .context
+                .to_string()
+                .contains("Missing required: users.age"),
             _ => false,
         }),
         "Expected a missing-required column error. Trace: {:?}",

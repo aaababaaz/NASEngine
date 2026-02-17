@@ -44,10 +44,22 @@ d = 300
     assert!(report.contains("=== Annotated Script ==="));
 
     // Successes (original source lines preserved)
-    assert!(report.contains("✓ [2] a = 200"), "Missing success for a=200");
-    assert!(report.contains("✓ [8]      o=\"gg\""), "Missing success for o=\"gg\"");
-    assert!(report.contains("✓ [16]         e=3"), "Missing success for e=3");
-    assert!(report.contains("✓ [18] d = 300"), "Missing success for d=300");
+    assert!(
+        report.contains("✓ [2] a = 200"),
+        "Missing success for a=200"
+    );
+    assert!(
+        report.contains("✓ [8]      o=\"gg\""),
+        "Missing success for o=\"gg\""
+    );
+    assert!(
+        report.contains("✓ [16]         e=3"),
+        "Missing success for e=3"
+    );
+    assert!(
+        report.contains("✓ [18] d = 300"),
+        "Missing success for d=300"
+    );
 
     // Failures (error comment is above the offending line)
     assert!(

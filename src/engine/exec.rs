@@ -8,8 +8,8 @@ use super::diff::compute_diff;
 use super::ops::{exec_add_assign, exec_assign, exec_assign_schema, exec_sub_assign};
 use super::path::{get_path_val, path_to_string, resolve_full_path, span_to_loc};
 use super::schema::{
-    ensure_table_schema, is_schema_def, is_security_violation, validate_const, validate_write,
-    check_missing_required,
+    check_missing_required, ensure_table_schema, is_schema_def, is_security_violation,
+    validate_const, validate_write,
 };
 use super::table::execute_table_op;
 use super::util::{ast_value_to_json, fmt_val};
@@ -65,7 +65,11 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
     if exec_res.is_ok() {
         let script_line_starts = std::iter::once(0usize)
             .chain(input.script.bytes().enumerate().filter_map(|(i, b)| {
-                if b == b'\n' { Some(i + 1) } else { None }
+                if b == b'\n' {
+                    Some(i + 1)
+                } else {
+                    None
+                }
             }))
             .collect::<Vec<_>>();
         let script_last_line = input.script.lines().count().max(1);

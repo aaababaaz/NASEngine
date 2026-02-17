@@ -16,12 +16,7 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
 
     // 1) Annotated Script (LLM/DM-facing)
     writeln!(&mut buffer, "=== Annotated Script ===").unwrap();
-    write!(
-        &mut buffer,
-        "{}",
-        create_annotated_script(output, source)
-    )
-    .unwrap();
+    write!(&mut buffer, "{}", create_annotated_script(output, source)).unwrap();
     writeln!(&mut buffer).unwrap();
 
     // Settings
@@ -195,11 +190,7 @@ fn create_annotated_script(output: &ExecutionOutput, source: &str) -> String {
                 if let Some(steps) = successes.get(&line_no) {
                     for step in steps {
                         if let Some(table) = &step.table {
-                            let op_str = meta
-                                .op
-                                .as_ref()
-                                .map(assign_op_str)
-                                .unwrap_or("=");
+                            let op_str = meta.op.as_ref().map(assign_op_str).unwrap_or("=");
                             let rhs_str = meta
                                 .rhs
                                 .as_ref()
@@ -224,19 +215,25 @@ fn create_annotated_script(output: &ExecutionOutput, source: &str) -> String {
                                     .position(|s| matches!(s, PathSegment::Condition(_)))
                                     .map(|pos| &full_path[..pos])
                                     .unwrap_or(full_path.as_slice());
-                                below[idx].extend(render_table_changes(table, schema_root, table_path));
+                                below[idx].extend(render_table_changes(
+                                    table,
+                                    schema_root,
+                                    table_path,
+                                ));
                             }
                         } else {
                             let schema_type = info.schema_type.as_deref().unwrap_or("any");
                             let old_disp = normalize_undefined(&step.old_val);
                             let new_disp = normalize_undefined(&step.new_val);
-                            let (old_disp, new_disp) =
-                                add_type_hints_on_change(&step.old_val, &step.new_val, old_disp, new_disp);
+                            let (old_disp, new_disp) = add_type_hints_on_change(
+                                &step.old_val,
+                                &step.new_val,
+                                old_disp,
+                                new_disp,
+                            );
                             above[idx].push(format!(
                                 "// | schema: {} | value: {} -> {}",
-                                schema_type,
-                                old_disp,
-                                new_disp
+                                schema_type, old_disp, new_disp
                             ));
                         }
                     }
@@ -295,7 +292,9 @@ fn collect_stmt_meta<'a>(
             .unwrap_or(0);
 
         match &stmt.value {
-            Statement::Assignment { path, op, value, .. } => {
+            Statement::Assignment {
+                path, op, value, ..
+            } => {
                 let mut full = ctx.clone();
                 full.extend(path.value.segments.iter().map(|s| s.value.clone()));
                 out.insert(
@@ -307,7 +306,9 @@ fn collect_stmt_meta<'a>(
                     },
                 );
             }
-            Statement::Block { path, statements, .. } => {
+            Statement::Block {
+                path, statements, ..
+            } => {
                 let mut full = ctx.clone();
                 full.extend(path.value.segments.iter().map(|s| s.value.clone()));
                 out.insert(
@@ -337,7 +338,11 @@ fn assign_op_str(op: &AssignOp) -> &'static str {
 }
 
 fn normalize_undefined(s: &str) -> String {
-    if s == "undefined" { "null".to_string() } else { s.to_string() }
+    if s == "undefined" {
+        "null".to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn parse_json_value(raw: &str) -> Option<JsonValue> {
@@ -347,7 +352,12 @@ fn parse_json_value(raw: &str) -> Option<JsonValue> {
     serde_json::from_str(raw).ok()
 }
 
-fn add_type_hints_on_change(old_raw: &str, new_raw: &str, old_disp: String, new_disp: String) -> (String, String) {
+fn add_type_hints_on_change(
+    old_raw: &str,
+    new_raw: &str,
+    old_disp: String,
+    new_disp: String,
+) -> (String, String) {
     let Some(old_val) = parse_json_value(old_raw) else {
         return (old_disp, new_disp);
     };
@@ -398,7 +408,10 @@ fn schema_info<'a>(schema_root: Option<&'a JsonValue>, path: &[PathSegment]) -> 
 
     let mut has_required = false;
     let mut has_const = false;
-    for p in constraint_raw.split(',').map(|s| s.trim().to_ascii_lowercase()) {
+    for p in constraint_raw
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
         if p == "required" {
             has_required = true;
         } else if p == "const" {
@@ -425,14 +438,19 @@ fn schema_info<'a>(schema_root: Option<&'a JsonValue>, path: &[PathSegment]) -> 
     }
 }
 
-fn get_schema_node<'a>(schema_root: Option<&'a JsonValue>, path: &[PathSegment]) -> Option<&'a JsonValue> {
+fn get_schema_node<'a>(
+    schema_root: Option<&'a JsonValue>,
+    path: &[PathSegment],
+) -> Option<&'a JsonValue> {
     let mut cursor = schema_root?;
     for seg in path {
         if matches!(seg, PathSegment::Condition(_)) {
             continue;
         }
         let key = match seg {
-            PathSegment::Ident(s) | PathSegment::Quoted(s) | PathSegment::Bracketed(s) => s.as_ref(),
+            PathSegment::Ident(s) | PathSegment::Quoted(s) | PathSegment::Bracketed(s) => {
+                s.as_ref()
+            }
             PathSegment::Index(i) => {
                 let direct = cursor.get(i.to_string());
                 let fallback = cursor.get("0");
@@ -462,7 +480,9 @@ fn ast_value_to_json(val: &Value) -> JsonValue {
             .map(JsonValue::Number)
             .unwrap_or(JsonValue::Null),
         Value::String(s) => JsonValue::String(s.to_string()),
-        Value::Array(arr) => JsonValue::Array(arr.iter().map(|v| ast_value_to_json(&v.value)).collect()),
+        Value::Array(arr) => {
+            JsonValue::Array(arr.iter().map(|v| ast_value_to_json(&v.value)).collect())
+        }
         Value::Object(obj) => {
             let mut map = serde_json::Map::new();
             for (k, v) in obj {

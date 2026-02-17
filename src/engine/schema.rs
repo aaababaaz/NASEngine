@@ -523,7 +523,10 @@ fn warn_required_in_schema_node(
                 if warned.insert(p_str.clone()) {
                     let violation = ConstraintViolation {
                         expected: Evidence::Constraint("required".to_string()),
-                        found: Evidence::Token(format!("missing in {}/{} rows", missing, row_count)),
+                        found: Evidence::Token(format!(
+                            "missing in {}/{} rows",
+                            missing, row_count
+                        )),
                         context: Context::Validation(format!(
                             "Missing required: {} (missing in {}/{} rows)",
                             p_str, missing, row_count

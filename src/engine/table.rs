@@ -434,10 +434,15 @@ fn apply_table_op_mut(
                             get_field_value(&after_row, summary.target_path).cloned(),
                         );
                         let created = old_opt.is_none() && new_opt.is_some();
-                        let type_change = old_opt
-                            .as_ref()
-                            .zip(new_opt.as_ref())
-                            .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                        let type_change =
+                            old_opt
+                                .as_ref()
+                                .zip(new_opt.as_ref())
+                                .is_some_and(|(o, n)| {
+                                    json_type_name(o) != json_type_name(n)
+                                        && !o.is_null()
+                                        && !n.is_null()
+                                });
                         summary.changes.push(TableRowChange {
                             row_index: i,
                             after_row,
@@ -485,10 +490,15 @@ fn apply_table_op_mut(
                         get_field_value(&after_row, summary.target_path).cloned(),
                     );
                     let created = old_opt.is_none() && new_opt.is_some();
-                    let type_change = old_opt
-                        .as_ref()
-                        .zip(new_opt.as_ref())
-                        .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                    let type_change =
+                        old_opt
+                            .as_ref()
+                            .zip(new_opt.as_ref())
+                            .is_some_and(|(o, n)| {
+                                json_type_name(o) != json_type_name(n)
+                                    && !o.is_null()
+                                    && !n.is_null()
+                            });
                     summary.changes.push(TableRowChange {
                         row_index: i,
                         after_row,
@@ -665,7 +675,9 @@ fn apply_table_op_mut(
                 let type_change = old_opt
                     .as_ref()
                     .zip(new_opt.as_ref())
-                    .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                    .is_some_and(|(o, n)| {
+                        json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null()
+                    });
                 summary.changes.push(TableRowChange {
                     row_index: i,
                     after_row,
