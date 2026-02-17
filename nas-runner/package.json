@@ -1,6 +1,7 @@
 {
   "name": "nas-runner",
   "private": true,
+  "license": "MIT",
   "devDependencies": {
     "puppeteer-core": "^24.25.0",
     "socket.io": "^4.8.1",
