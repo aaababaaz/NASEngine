@@ -54,6 +54,20 @@ jobs:
       - name: Build runner bundle
         run: cd nas-runner && node build.js
 
+      - name: Runner tests (Node mock)
+        run: cd nas-runner && npm run test:node
+
+      - name: Checkout JS-Slash-Runner (for iframe browser tests)
+        run: git clone --depth 1 https://github.com/N0VI028/JS-Slash-Runner JS-Slash-Runner
+
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+
+      - name: Runner tests (Headless Chromium iframe)
+        env:
+          CHROMIUM_PATH: ${{ steps.chrome.outputs.chrome-path }}
+        run: cd nas-runner && npm run test:browser
+
       - name: Build nas_engine binary (release)
         run: cargo build --release
 
