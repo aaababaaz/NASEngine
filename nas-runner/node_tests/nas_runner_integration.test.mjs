@@ -17,6 +17,12 @@ test('NAS Runner updates message __nas_state__ and chat variables', async () => 
     assert.equal(env.chat_metadata.variables?.nas_error, null);
     assert.ok(typeof env.chat_metadata.variables?.nas_output === 'string');
     assert.match(env.chat_metadata.variables.nas_output, /"foo"\s*:\s*1/);
+    assert.doesNotMatch(env.chat_metadata.variables.nas_output, /"__nas__"\s*:/);
+    assert.ok(env.chat_metadata.variables?.nas_meta_info && typeof env.chat_metadata.variables.nas_meta_info === 'object');
+    assert.ok(env.chat_metadata.variables.nas_meta_info.schema && typeof env.chat_metadata.variables.nas_meta_info.schema === 'object');
+    assert.ok(typeof env.chat_metadata.variables?.nas_report === 'string');
+    assert.match(env.chat_metadata.variables.nas_report, /^=== Annotated Script ===/);
+    assert.doesNotMatch(env.chat_metadata.variables.nas_report, /=== Execution Trace ===/);
     assert.ok(typeof env.chat_metadata.variables?.nas_engine?.build_id === 'string');
   } finally {
     env.dispose();
@@ -143,6 +149,8 @@ test('Swiping/regeneration reruns from the state before the assistant message (n
     assert.match(env.chat_metadata.variables?.nas_output ?? '', /"foo"\s*:\s*1/);
     assert.equal(env.chat_metadata.variables?.nas_error ?? null, null);
     assert.ok(typeof env.chat_metadata.variables?.nas_report === 'string');
+    assert.match(env.chat_metadata.variables.nas_report, /^=== Annotated Script ===/);
+    assert.ok(env.chat_metadata.variables?.nas_meta_info && typeof env.chat_metadata.variables.nas_meta_info === 'object');
     assert.match(env.chat_metadata.variables.nas_report, /foo\s*=\s*1/);
     assert.ok(env.chat_metadata.variables?.nas_delta_output && typeof env.chat_metadata.variables.nas_delta_output === 'object');
     await env.emit(env.tavern_events.GENERATION_STARTED, 'swipe', { depth: 0 }, false);
@@ -213,6 +221,28 @@ test('nas_output respects __nas__.settings.report.format = "toon"', async () => 
     // TOON should look like `foo: 1` (no JSON braces).
     assert.match(out, /\bfoo:\s*1(\.0+)?\b/);
     assert.doesNotMatch(out, /^\s*\{/);
+  } finally {
+    env.dispose();
+  }
+});
+
+test('nas_report is Annotated Script and includes Ariadne appendix on errors', async () => {
+  const env = createMockJsSlashRunnerEnv({
+    chatMessages: ['```nas\nfoo = {\n```'],
+  });
+
+  try {
+    await env.loadScriptFromFile(new URL('../dist/nas_runner.bundle.js', import.meta.url));
+
+    await env.emit(env.tavern_events.MESSAGE_RECEIVED, 0);
+
+    assert.ok(env.chat_metadata.variables?.nas_error && typeof env.chat_metadata.variables.nas_error === 'object');
+    assert.ok(env.chat_metadata.variables?.nas_meta_info && typeof env.chat_metadata.variables.nas_meta_info === 'object');
+    assert.ok(env.chat_metadata.variables.nas_meta_info.schema && typeof env.chat_metadata.variables.nas_meta_info.schema === 'object');
+    assert.ok(typeof env.chat_metadata.variables?.nas_report === 'string');
+    assert.match(env.chat_metadata.variables.nas_report, /^=== Annotated Script ===/);
+    assert.match(env.chat_metadata.variables.nas_report, /^=== Ariadne Error Report ===/m);
+    assert.doesNotMatch(env.chat_metadata.variables.nas_report, /=== Execution Trace ===/);
   } finally {
     env.dispose();
   }

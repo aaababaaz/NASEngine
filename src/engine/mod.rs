@@ -15,6 +15,23 @@ use crate::value::Value;
 use serde_json::Value as JsonValue;
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct TableRowChange {
+    pub row_index: usize,
+    pub after_row: serde_json::Map<String, JsonValue>,
+    pub old_target: JsonValue,
+    pub new_target: JsonValue,
+    pub created: bool,
+    pub type_change: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableOpSummary {
+    pub hit: usize,
+    pub target_path: String,
+    pub changed_rows: Vec<TableRowChange>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct State(pub Value);
 
 impl State {
@@ -43,6 +60,7 @@ pub struct ExecStep {
     pub old_val: String,
     pub new_val: String,
     pub comment: Option<String>,
+    pub table: Option<TableOpSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

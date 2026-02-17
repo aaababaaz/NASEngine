@@ -6,7 +6,9 @@
 - 读取每条消息里的 NAS 指令（```nas fenced code```），调用 WASM `execute_nas(script, state_json)`。
 - 把执行结果写回：
   - **消息变量**（按 swipe 分槽）：`__nas_state__` / `nas_error` / `nas_delta_output` / `nas_engine`
-  - **聊天变量**（prompt 常用）：`nas_output` / `nas_error` / `nas_delta_output` / `nas_report` / `nas_engine`
+  - **聊天变量**（prompt 常用）：`nas_output` / `nas_meta_info` / `nas_error` / `nas_delta_output` / `nas_report` / `nas_engine`
+
+> 说明：`nas_output` 是“用户视图”的格式化状态（刻意隐藏 `__nas__`）；`nas_meta_info` 单独暴露 `__nas__`（schema/settings），方便 prompt 选择性注入。
 
 ## NAS 指令抽取规则（防 “thinking 草稿”）
 - 若消息中存在 `<UpdateVariable>...</UpdateVariable>`：只执行其中的所有 ```nas```（按出现顺序）。

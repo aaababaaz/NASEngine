@@ -99,11 +99,14 @@ async function main() {
     // eslint-disable-next-line no-console
     console.log(`[live] inserted message_id=${insertedMessageId}`);
 
-    // 3) Wait for NAS runner to write __nas_state__.
+    // 3) Wait for NAS runner to write __nas_state__ (and a report) to the message.
     const ok = await page.waitForFunction(
       messageId => {
         const msg = window.TavernHelper.getChatMessages(messageId, { include_swipes: false }).at(-1);
-        return msg?.data?.__nas_state__?.foo === 1 || msg?.data?.__nas_state__?.foo === 1.0;
+        const hasState = msg?.data?.__nas_state__?.foo === 1 || msg?.data?.__nas_state__?.foo === 1.0;
+        if (!hasState) return false;
+        if (typeof msg?.data?.nas_report !== 'string' || msg.data.nas_report.length === 0) return false;
+        return /^=== Annotated Script ===/.test(msg.data.nas_report);
       },
       { timeout: timeoutMs },
       insertedMessageId,

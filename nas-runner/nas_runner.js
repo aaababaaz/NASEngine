@@ -204,6 +204,11 @@
                         ? JSON.stringify(cleanState, null, 2)
                         : "{}";
 
+            // Expose reserved/meta namespace separately from `nas_output` (which intentionally hides `__nas__`).
+            v.nas_meta_info = (cleanState && typeof cleanState === 'object' && cleanState.__nas__)
+                ? cleanState.__nas__
+                : null;
+
             // Restore volatiles to the snapshot (not null), so prompt stays consistent and avoids "future info".
             v.nas_engine = snap.engine ?? null;
             v.nas_error = snap.error ?? null;
@@ -318,6 +323,12 @@
                         newChatVars.nas_output = JSON.stringify(lastState, null, 2);
                     }
 
+                    // Expose reserved/meta namespace separately from `nas_output` (which intentionally hides `__nas__`).
+                    newChatVars.nas_meta_info =
+                        result.final_state && typeof result.final_state === 'object'
+                            ? (result.final_state.__nas__ ?? null)
+                            : null;
+
                     newChatVars.nas_engine = result.engine || null;
                     newChatVars.nas_error = result.error || null;
                     newChatVars.nas_delta_output = result.diff || null;
@@ -338,6 +349,10 @@
                     newVars.nas_error = result.error || null;
                     newVars.nas_delta_output = result.diff || null;
                     newVars.nas_report = result.report || null;
+                    newVars.nas_meta_info =
+                        result.final_state && typeof result.final_state === 'object'
+                            ? (result.final_state.__nas__ ?? null)
+                            : null;
                     return newVars;
                 }, { type: 'message', message_id: message_id });
 
@@ -367,6 +382,7 @@
                 delete newVars.nas_error;
                 delete newVars.nas_delta_output;
                 delete newVars.nas_report;
+                delete newVars.nas_meta_info;
 
                 console.log('[NAS-Runner] Propagating state forward (no script).');
                 return newVars;

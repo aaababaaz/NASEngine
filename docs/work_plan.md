@@ -1,6 +1,6 @@
 # NAS Engine Work Plan
 
-## Current Status (2026-02-16)
+## Current Status (2026-02-17)
 ### Green builds / tests
 - Rust: `cargo test` ✅
 - Runner: `cd nas-runner && npm run test:node` ✅, `npm run test:browser` ✅
@@ -13,9 +13,9 @@
 - Condition paths: `AND/OR` (`&&/||`) + parentheses; UTF-8 paths; **0-match emits trace warning and is a no-op** (skips validation).
 - Dynamic columns: matched conditional assigns create missing columns (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Deep updates are strict: only create containers on `null/missing`; error if an intermediate is a non-container (`a.b = 2` then `a.b.c = ...`).
-- Reporting: parse errors still include last valid `=== Current State ===`; `__nas__.settings.report.format` supports `"jsonc" | "toon" | "nas"`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
+- Reporting: primary report is `=== Annotated Script ===` (line-by-line “graded” script with ✓/⚠/✗/- prefixes and injected schema/diff/error notes above lines; keeps original inline `// ...` comments). Ariadne details are appended as `=== Ariadne Error Report ===`. Parse errors still include the last valid `=== Current State ===`. `__nas__.settings.report.format` supports `"jsonc" | "toon" | "nas"`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
 - `ExecutionOutput.final_state` is always present (no `Option<State>`), simplifying consumers and ensuring reports always have a last-known state.
-- Runner: executes all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise executes only the **last** ```nas fence. Swipe/regenerate rolls **chat vars** back to the last executed snapshot before the assistant message (prevents “future info” but preserves `nas_report`). `MESSAGE_SWIPED` / `MESSAGE_EDITED` replay forward from the changed message to keep later `__nas_state__` chains consistent.
+- Runner: executes all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise executes only the **last** ```nas fence. Swipe/regenerate rolls **chat vars** back to the last executed snapshot before the assistant message (prevents “future info” but preserves `nas_report`). `nas_output` is a user-view dump (hides `__nas__`), while `nas_meta_info` exposes `__nas__` (schema/settings) for prompt injection. `MESSAGE_SWIPED` / `MESSAGE_EDITED` replay forward from the changed message to keep later `__nas_state__` chains consistent.
 
 ### Toolchain note
 - `wasm-bindgen-cli` must match the crate (`wasm-bindgen = 0.2.108`); `nas-wasm-bridge/pkg/` and `nas-runner/dist/` are generated (do not hand-edit; rebuild via the commands below).
@@ -25,6 +25,8 @@
 - `docs/NAS_with_NoSQL.md`: Table / conditional path semantics + examples (may contain v1.5 deltas).
 - `docs/TOON.md`: TOON format reference (used by `report.format = "toon"`).
 - `docs/patch_v1.5.md`: v1.5 draft patch notes (records deltas + open questions).
+- `docs/error_report_spec_v1.5.md`: v1.5 error/reporting spec (Annotated Script + Ariadne appendix).
+- `docs/error_report_demo.md`: sample outputs for error-report UX iteration.
 - `docs/settings.template.nas`: exhaustive, commented template for `__nas__.settings.*` (copy/paste presets).
 - `docs/nas_runner_notes.md`: runner-specific dev notes (swipe/regenerate rollback; swipe/edit replay).
 
@@ -79,7 +81,8 @@
 - [x] Condition 0-match warning behavior (LLM-facing trace signal).
 - [x] Embed engine build metadata (git/version) and surface it to JS runner as `nas_engine`.
 - [ ] Optimization for large table queries (indexing).
-- [ ] Refinement of error messages (consider a “trace-as-script” annotated source view for LLM ergonomics).
+- [x] LLM-facing report UX: `=== Annotated Script ===` replaces “Execution Trace”; keeps Ariadne details as an appendix.
+- [ ] Decide whether Annotated Script should have a structured form (export/replay) and how it relates to NAS dump (`report.format = "nas"`).
 
 ## v1.5 Decisions (keep aligned with LLM ergonomics)
 - Schema shape: canonical A (`__nas__.schema.users.age.__attr...`); engine also tolerates B (`__attr.fields.*`) as compatibility.
@@ -90,7 +93,7 @@
 
 ## Schema Completeness (spec v1.4 alignment) [COMPLETED]
 - [x] Recursive schema validation for object/array/table sub-structures.
-- [x] `required` missing warnings at block end and script end (trace warnings, not hard errors).
+- [x] `required` missing checks at block end and script end (**critical errors**; add violations and surface as `✗` in Annotated Script).
 
 ## TODO (Docs & Validation)
 - Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.

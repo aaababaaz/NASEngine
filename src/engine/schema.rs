@@ -1,5 +1,5 @@
 use crate::ast::{PathSegment, Span};
-use crate::error::{ConstraintViolation, Context, Evidence, NasError, SchemaType};
+use crate::error::{ConstraintViolation, Context, Evidence, Location, NasError, SchemaType};
 use crate::value::Value;
 use ariadne::Source;
 use serde_json::Value as JsonValue;
@@ -194,11 +194,13 @@ pub(super) fn get_schema_node(state: &State, path: &[PathSegment]) -> Option<Jso
     Some(cursor.clone())
 }
 
-pub(super) fn warn_missing_required(
+pub(super) fn check_missing_required(
     state: &State,
     base_path: &[PathSegment],
-    line: usize,
+    loc: Location,
+    source_line: Option<String>,
     trace: &mut Vec<TraceEvent>,
+    violations: &mut Vec<ConstraintViolation>,
     warned: &mut HashSet<String>,
     current_context: String,
 ) {
@@ -211,9 +213,11 @@ pub(super) fn warn_missing_required(
         state,
         &schema_node,
         &mut path_buf,
-        line,
         trace,
+        violations,
         warned,
+        &loc,
+        source_line.as_deref(),
         &current_context,
         false,
     );
@@ -456,26 +460,35 @@ fn warn_required_in_schema_node(
     state: &State,
     schema_node: &JsonValue,
     data_path: &mut Vec<PathSegment>,
-    line: usize,
     trace: &mut Vec<TraceEvent>,
+    violations: &mut Vec<ConstraintViolation>,
     warned: &mut HashSet<String>,
+    loc: &Location,
+    source_line: Option<&str>,
     current_context: &str,
     parent_is_table: bool,
 ) {
     // Normal required check (skip for table columns; handled at parent table node).
     if !parent_is_table && node_has_required(schema_node) {
-        let missing = match get_path_val(state, data_path) {
-            None => true,
-            Some(v) => v.is_null(),
+        let found_evidence = match get_path_val(state, data_path) {
+            None => Evidence::Missing,
+            Some(v) if v.is_null() => Evidence::Value(Value(v.clone())),
+            Some(_) => Evidence::Unknown,
         };
+        let missing = !matches!(found_evidence, Evidence::Unknown);
         if missing {
             let p = path_to_string(data_path);
             if warned.insert(p.clone()) {
-                trace.push(TraceEvent::Warning(
-                    format!("Missing required: {}", p),
-                    line,
-                    current_context.to_string(),
-                ));
+                let violation = ConstraintViolation {
+                    expected: Evidence::Constraint("required".to_string()),
+                    found: found_evidence,
+                    context: Context::Validation(format!("Missing required: {}", p)),
+                    location: loc.clone(),
+                    source_line: source_line.map(|s| s.to_string()),
+                    current_context: Some(current_context.to_string()),
+                };
+                trace.push(TraceEvent::Failure(violation.clone()));
+                violations.push(violation);
             }
         }
     }
@@ -508,14 +521,19 @@ fn warn_required_in_schema_node(
                 p.push(PathSegment::Ident(std::borrow::Cow::Owned(col.to_string())));
                 let p_str = path_to_string(&p);
                 if warned.insert(p_str.clone()) {
-                    trace.push(TraceEvent::Warning(
-                        format!(
+                    let violation = ConstraintViolation {
+                        expected: Evidence::Constraint("required".to_string()),
+                        found: Evidence::Token(format!("missing in {}/{} rows", missing, row_count)),
+                        context: Context::Validation(format!(
                             "Missing required: {} (missing in {}/{} rows)",
                             p_str, missing, row_count
-                        ),
-                        line,
-                        current_context.to_string(),
-                    ));
+                        )),
+                        location: loc.clone(),
+                        source_line: source_line.map(|s| s.to_string()),
+                        current_context: Some(current_context.to_string()),
+                    };
+                    trace.push(TraceEvent::Failure(violation.clone()));
+                    violations.push(violation);
                 }
             }
         }
@@ -530,9 +548,11 @@ fn warn_required_in_schema_node(
             state,
             child_node,
             data_path,
-            line,
             trace,
+            violations,
             warned,
+            loc,
+            source_line,
             current_context,
             is_table_node,
         );

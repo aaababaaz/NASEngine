@@ -28,12 +28,13 @@ user.name = 123
     let msg = strip_ansi(&report);
     println!("{}", msg);
 
-    // Verify Trace
-    assert!(msg.contains("=== Execution Trace ==="));
-    // Check line format
-    assert!(msg.contains("✓ Line 4: user.name = \"Alice\""));
+    // Verify Annotated Script
+    assert!(msg.contains("=== Annotated Script ==="));
+    // Check line format (line numbers are 1-based and include the leading newline in `script`)
+    assert!(msg.contains("✓ [4] user.name = \"Alice\""));
 
-    // Verify Error
+    // Verify Error + Ariadne appendix
+    assert!(msg.contains("=== Ariadne Error Report ==="));
     assert!(msg.contains("Runtime Error"));
 
     // Verify JSONC with Schema Injection

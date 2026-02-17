@@ -462,7 +462,10 @@ test(
           if (typeof s !== 'string' || s.length === 0) return false;
           if (!/"foo"\s*:\s*1(\.0+)?/.test(s)) return false;
           if (vars.nas_error != null) return false;
+          if (!vars.nas_meta_info || typeof vars.nas_meta_info !== 'object') return false;
+          if (!vars.nas_meta_info.schema || typeof vars.nas_meta_info.schema !== 'object') return false;
           if (typeof vars.nas_report !== 'string' || vars.nas_report.length === 0) return false;
+          if (!/^=== Annotated Script ===/.test(vars.nas_report)) return false;
           if (!/foo\s*=\s*1/.test(vars.nas_report)) return false;
           if (!vars.nas_delta_output || typeof vars.nas_delta_output !== 'object') return false;
           return true;

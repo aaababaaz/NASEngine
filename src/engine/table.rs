@@ -11,7 +11,12 @@ use super::path::{
 };
 use super::schema::{schema_declares_table, validate_const, validate_write};
 use super::util::ast_value_to_json;
-use super::{State, TraceEvent};
+use super::{State, TableOpSummary, TableRowChange, TraceEvent};
+
+struct TableSummaryCollector<'a> {
+    target_path: &'a str,
+    changes: &'a mut Vec<TableRowChange>,
+}
 
 pub(super) fn is_table(val: Option<&JsonValue>) -> bool {
     match val {
@@ -195,7 +200,7 @@ pub(super) fn execute_table_op(
     source: &Source<&str>,
     trace: &mut Vec<TraceEvent>,
     current_context: String,
-) -> Result<(), NasError> {
+) -> Result<TableOpSummary, NasError> {
     let table_path = &full_path[0..cond_idx];
     let condition = match &full_path[cond_idx] {
         PathSegment::Condition(c) => c,
@@ -227,6 +232,8 @@ pub(super) fn execute_table_op(
         }));
     }
 
+    let target_path = target_path_string(tail_path);
+
     if !table_op_any_target(table_val, condition, tail_path, op, span, source)? {
         trace.push(TraceEvent::Warning(
             format!(
@@ -236,7 +243,11 @@ pub(super) fn execute_table_op(
             span_to_loc(span, source).line,
             current_context,
         ));
-        return Ok(());
+        return Ok(TableOpSummary {
+            hit: 0,
+            target_path,
+            changed_rows: Vec::new(),
+        });
     }
 
     // Phase 2: conditional validation. If 0 rows match, the statement is a no-op (with warning)
@@ -267,7 +278,8 @@ pub(super) fn execute_table_op(
         })
     })?;
 
-    apply_table_op_mut(
+    let mut changed_rows = Vec::new();
+    let (_applied, hit) = apply_table_op_mut(
         warn_dynamic_column,
         table_val,
         &full_path[0..cond_idx],
@@ -279,9 +291,17 @@ pub(super) fn execute_table_op(
         source,
         trace,
         &current_context,
+        Some(&mut TableSummaryCollector {
+            target_path: &target_path,
+            changes: &mut changed_rows,
+        }),
     )?;
 
-    Ok(())
+    Ok(TableOpSummary {
+        hit,
+        target_path,
+        changed_rows,
+    })
 }
 
 fn apply_table_op_mut(
@@ -296,7 +316,8 @@ fn apply_table_op_mut(
     source: &Source<&str>,
     trace: &mut Vec<TraceEvent>,
     current_context: &str,
-) -> Result<bool, NasError> {
+    mut summary: Option<&mut TableSummaryCollector<'_>>,
+) -> Result<(bool, usize), NasError> {
     if !is_table(Some(table_val)) {
         return Err(NasError::single(ConstraintViolation {
             expected: Evidence::Type(SchemaType::Array),
@@ -342,15 +363,16 @@ fn apply_table_op_mut(
     }
 
     if indices_to_process.is_empty() {
-        return Ok(false);
+        return Ok((false, 0));
     }
 
     if tail_path.is_empty() {
         if matches!(op, AssignOp::Assign) && rhs_val.is_null() {
+            let hit = indices_to_process.len();
             for i in indices_to_process.into_iter().rev() {
                 rows.remove(i);
             }
-            return Ok(true);
+            return Ok((true, hit));
         }
 
         return Err(NasError::single(ConstraintViolation {
@@ -391,9 +413,11 @@ fn apply_table_op_mut(
     }
 
     if matches!(op, AssignOp::Assign) {
+        let hit = indices_to_process.len();
         for i in indices_to_process {
             let row_val = rows.get_mut(i).unwrap();
             let row = row_val.as_object_mut().unwrap();
+            let before_row = row.clone();
             let existed = row.contains_key(&col_name);
 
             if cell_path.is_empty() {
@@ -401,6 +425,28 @@ fn apply_table_op_mut(
                     row.remove(&col_name);
                 } else {
                     row.insert(col_name.clone(), rhs_val.clone());
+                }
+                if let Some(summary) = summary.as_deref_mut() {
+                    let after_row = row.clone();
+                    if before_row != after_row {
+                        let (old_opt, new_opt) = (
+                            get_field_value(&before_row, summary.target_path).cloned(),
+                            get_field_value(&after_row, summary.target_path).cloned(),
+                        );
+                        let created = old_opt.is_none() && new_opt.is_some();
+                        let type_change = old_opt
+                            .as_ref()
+                            .zip(new_opt.as_ref())
+                            .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                        summary.changes.push(TableRowChange {
+                            row_index: i,
+                            after_row,
+                            old_target: old_opt.unwrap_or(JsonValue::Null),
+                            new_target: new_opt.unwrap_or(JsonValue::Null),
+                            created,
+                            type_change,
+                        });
+                    }
                 }
                 continue;
             }
@@ -430,15 +476,39 @@ fn apply_table_op_mut(
                     row.insert(col_name.clone(), cell);
                 }
             }
+
+            if let Some(summary) = summary.as_deref_mut() {
+                let after_row = row.clone();
+                if before_row != after_row {
+                    let (old_opt, new_opt) = (
+                        get_field_value(&before_row, summary.target_path).cloned(),
+                        get_field_value(&after_row, summary.target_path).cloned(),
+                    );
+                    let created = old_opt.is_none() && new_opt.is_some();
+                    let type_change = old_opt
+                        .as_ref()
+                        .zip(new_opt.as_ref())
+                        .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                    summary.changes.push(TableRowChange {
+                        row_index: i,
+                        after_row,
+                        old_target: old_opt.unwrap_or(JsonValue::Null),
+                        new_target: new_opt.unwrap_or(JsonValue::Null),
+                        created,
+                        type_change,
+                    });
+                }
+            }
         }
         // If a row becomes completely empty (all cells are null/unset), treat it as deleted.
         rows.retain(|row_val| row_val.as_object().map(|o| !o.is_empty()).unwrap_or(true));
-        return Ok(true);
+        return Ok((true, hit));
     }
 
     // For += and -= on table cells, enforce statement-level atomicity by computing all updates
     // first, then applying them.
-    let mut updates: Vec<(usize, JsonValue)> = Vec::new();
+    let hit = indices_to_process.len();
+    let mut updates: Vec<(usize, JsonValue, serde_json::Map<String, JsonValue>)> = Vec::new();
     for &i in &indices_to_process {
         let row = rows.get(i).and_then(|r| r.as_object()).ok_or_else(|| {
             NasError::single(ConstraintViolation {
@@ -451,6 +521,7 @@ fn apply_table_op_mut(
             })
         })?;
 
+        let before_row = row.clone();
         let cell = row.get(&col_name).unwrap_or(&JsonValue::Null);
         let mut new_cell = cell.clone();
 
@@ -560,10 +631,10 @@ fn apply_table_op_mut(
             )?;
         }
 
-        updates.push((i, new_cell));
+        updates.push((i, new_cell, before_row));
     }
 
-    for (i, new_cell) in updates {
+    for (i, new_cell, before_row) in updates {
         let row = rows
             .get_mut(i)
             .and_then(|r| r.as_object_mut())
@@ -582,11 +653,34 @@ fn apply_table_op_mut(
         } else {
             row.insert(col_name.clone(), new_cell);
         }
+
+        if let Some(summary) = summary.as_deref_mut() {
+            let after_row = row.clone();
+            if before_row != after_row {
+                let (old_opt, new_opt) = (
+                    get_field_value(&before_row, summary.target_path).cloned(),
+                    get_field_value(&after_row, summary.target_path).cloned(),
+                );
+                let created = old_opt.is_none() && new_opt.is_some();
+                let type_change = old_opt
+                    .as_ref()
+                    .zip(new_opt.as_ref())
+                    .is_some_and(|(o, n)| json_type_name(o) != json_type_name(n) && !o.is_null() && !n.is_null());
+                summary.changes.push(TableRowChange {
+                    row_index: i,
+                    after_row,
+                    old_target: old_opt.unwrap_or(JsonValue::Null),
+                    new_target: new_opt.unwrap_or(JsonValue::Null),
+                    created,
+                    type_change,
+                });
+            }
+        }
     }
 
     // If a row becomes completely empty (all cells are null/unset), treat it as deleted.
     rows.retain(|row_val| row_val.as_object().map(|o| !o.is_empty()).unwrap_or(true));
-    Ok(true)
+    Ok((true, hit))
 }
 
 fn apply_op_to_value(
@@ -668,7 +762,37 @@ fn apply_op_to_value(
         source,
         trace,
         current_context,
+        None,
     )
+    .map(|(applied, _hit)| applied)
+}
+
+fn target_path_string(tail_path: &[PathSegment]) -> String {
+    if tail_path.is_empty() {
+        return "<row>".to_string();
+    }
+    let mut out = String::new();
+    for seg in tail_path {
+        if matches!(seg, PathSegment::Condition(_)) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(&seg_str(seg));
+    }
+    out
+}
+
+fn json_type_name(v: &JsonValue) -> &'static str {
+    match v {
+        JsonValue::Null => "null",
+        JsonValue::Bool(_) => "boolean",
+        JsonValue::Number(_) => "number",
+        JsonValue::String(_) => "string",
+        JsonValue::Array(_) => "array",
+        JsonValue::Object(_) => "object",
+    }
 }
 
 fn apply_add_assign_in_value(

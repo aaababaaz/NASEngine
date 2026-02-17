@@ -9,7 +9,7 @@ use super::ops::{exec_add_assign, exec_assign, exec_assign_schema, exec_sub_assi
 use super::path::{get_path_val, path_to_string, resolve_full_path, span_to_loc};
 use super::schema::{
     ensure_table_schema, is_schema_def, is_security_violation, validate_const, validate_write,
-    warn_missing_required,
+    check_missing_required,
 };
 use super::table::execute_table_op;
 use super::util::{ast_value_to_json, fmt_val};
@@ -60,15 +60,36 @@ pub(super) fn execute_internal(input: ExecutionInput) -> ExecutionOutput {
         atomic,
     );
 
-    // Root "block end": warn about missing required fields once per path.
+    // Root "block end": check for missing required fields once per path.
     // Only run when execution reaches the end of the script (atomic mode can stop early).
     if exec_res.is_ok() {
+        let script_line_starts = std::iter::once(0usize)
+            .chain(input.script.bytes().enumerate().filter_map(|(i, b)| {
+                if b == b'\n' { Some(i + 1) } else { None }
+            }))
+            .collect::<Vec<_>>();
         let script_last_line = input.script.lines().count().max(1);
-        warn_missing_required(
+        let offset = script_line_starts
+            .get(script_last_line.saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let source_line = input
+            .script
+            .lines()
+            .nth(script_last_line.saturating_sub(1))
+            .map(|l| l.trim_end_matches('\r').to_string());
+
+        check_missing_required(
             &state,
             &[],
-            script_last_line,
+            crate::error::Location {
+                line: script_last_line,
+                column: 1,
+                offset,
+            },
+            source_line,
             &mut trace,
+            &mut violations,
             &mut required_warned,
             "".to_string(),
         );
@@ -240,6 +261,7 @@ fn execute_block<'a>(
                 let current_context_str = path_to_string(context);
                 let json_val = ast_value_to_json(&value.value);
                 let old_val = fmt_val(get_path_val(state, &full_path));
+                let mut table_summary = None;
 
                 if is_security_violation(&full_path) {
                     Err(NasError::single(ConstraintViolation {
@@ -255,7 +277,7 @@ fn execute_block<'a>(
                         .iter()
                         .position(|s| matches!(s, PathSegment::Condition(_)))
                     {
-                        execute_table_op(
+                        match execute_table_op(
                             state,
                             &full_path,
                             cond_idx,
@@ -265,7 +287,13 @@ fn execute_block<'a>(
                             source,
                             trace,
                             current_context_str.clone(),
-                        )
+                        ) {
+                            Ok(summary) => {
+                                table_summary = Some(summary);
+                                Ok(())
+                            }
+                            Err(e) => Err(e),
+                        }
                     } else if is_schema_def(&full_path) {
                         exec_assign_schema(state, &full_path, json_val, stmt.span, source)
                     } else {
@@ -321,6 +349,7 @@ fn execute_block<'a>(
                                 old_val,
                                 new_val,
                                 comment: comment.clone(),
+                                table: table_summary,
                             })
                         }
                         Err(e) => Err(e),
@@ -347,21 +376,30 @@ fn execute_block<'a>(
                     atomic,
                 );
 
-                // Block end: warn about missing required fields under this block prefix.
-                // (Only a warning; does not affect atomicity.)
+                // Block end: check for missing required fields under this block prefix.
                 if res.is_ok() {
-                    let line = source
-                        .get_byte_line(stmt.span.start)
-                        .map(|(_, l, _)| l + 1)
-                        .unwrap_or(0);
-                    warn_missing_required(
+                    let loc = span_to_loc(stmt.span, source);
+                    let source_line = script_str
+                        .lines()
+                        .nth(loc.line.saturating_sub(1))
+                        .map(|l| l.trim_end_matches('\r').to_string());
+
+                    let before = violations.len();
+                    check_missing_required(
                         state,
                         context,
-                        line,
+                        loc,
+                        source_line,
                         trace,
+                        violations,
                         required_warned,
                         path_to_string(context),
                     );
+                    if atomic && violations.len() > before {
+                        return Err(NasError {
+                            violations: violations.clone(),
+                        });
+                    }
                 }
 
                 context.truncate(original_len);
@@ -373,6 +411,7 @@ fn execute_block<'a>(
                         old_val: "".to_string(),
                         new_val: "".to_string(),
                         comment: None,
+                        table: None,
                     }),
                     Err(e) => Err(e),
                 }
@@ -384,6 +423,7 @@ fn execute_block<'a>(
                 old_val: "".to_string(),
                 new_val: "".to_string(),
                 comment: None,
+                table: None,
             }),
             Statement::ParseError(_) => unreachable!(),
         };
