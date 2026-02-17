@@ -68,9 +68,6 @@ jobs:
           CHROMIUM_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: cd nas-runner && npm run test:browser
 
-      - name: Build nas_engine binary (release)
-        run: cargo build --release
-
       - name: Package artifacts
         shell: bash
         run: |
@@ -78,7 +75,6 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           mkdir -p release
 
-          cp target/release/nas_engine "release/nas_engine-${TAG}-x86_64-unknown-linux-gnu"
           cp nas-runner/dist/nas_runner.bundle.js "release/nas_runner.bundle-${TAG}.js"
           (cd nas-wasm-bridge && zip -r "../release/nas_wasm_bridge_pkg-${TAG}.zip" pkg)
 
