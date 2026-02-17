@@ -14,10 +14,11 @@
   - `false`：非原子执行；允许“边写边错”，继续执行后续语句并累计 trace/violations（适用于 DM 叙事与变量表记录并行）。
 - `__nas__.settings.table.warn_dynamic_column: bool`（默认 `false`）
   - `true`：当条件更新动态创建新列（如 `users[age>30].senior = true`）时，向 trace 写入 `Warning`（防 typo/列漂移）。
-- `__nas__.settings.report.format: "jsonc" | "toon"`（默认 `"jsonc"`）
+- `__nas__.settings.report.format: "jsonc" | "toon" | "nas"`（默认 `"jsonc"`）
+  - `"nas"`：以**可执行 NAS 语句** dump 当前状态（使用 blocks + assignments；不输出 multi-line `{...}` / `[...]` literal，以符合 v1.4 “\\n 是硬分隔符”的约束）。
 - `__nas__.settings.report.compact: bool`（默认 `false`）
 - `__nas__.settings.report.annotate: bool`（默认 `false`）
-  - `true`：当 `format="toon"` 时，TOON 输出会在每个键前注入 schema 注释（`__attr.description` 与 `type/constraint` 元信息），用于 LLM 读取与调试。
+  - `true`：当 `format="toon"` 或 `format="nas"` 时，输出会在每个键前注入 schema 注释（`__attr.description` 与 `type/constraint` 元信息），用于 LLM 读取与调试。
 - `__nas__.settings.toon.force_tabular_arrays: bool`（默认 `true`）
   - `true`：当 schema 声明为 table（`__attr.type="table"`）时，即使行是 sparse/non-uniform，也优先输出 TOON tabular arrays（缺失 cell 输出为 `null` 以保持列对齐）。
   - `false`：遵循 TOON spec 的 tabular detection（要求所有行键集合一致）；否则回退到 “Objects as List Items” 的展开列表格式。
@@ -118,6 +119,19 @@ v1.5 当前实现选择的是 **“渐进写入 + 块/脚本结束 warning”**�
 
 备注：
 - table 的 required 检查以“列”为单位聚合（按缺失行数提示），避免逐行刷屏；更深层的 row 内 required（object cell）目前不做块结束扫描（需要逐行遍历，后续可按性能再补）。
+
+### Q5: NAS Dump（可执行 vs Debug 展示）
+
+v1.5 已引入 `report.format = "nas"` 作为 **可执行** 的状态 dump（复制出来可再执行以重建 state）。
+
+但 LLM 实际调试/纠错时，往往更需要一种 **不可执行但高信噪比** 的 “trace-as-script” 展示：
+- 以“上次 raw NAS 代码”为主体，逐行加上前缀（如 `✓ [line]` / `✗ [line]` / `- [line]`），保留原缩进/块结构。
+- 将错误信息、warning、以及 `(old -> new)` 这类 diff 信息改为 `//` 注释贴在对应行附近（最大化可读性）。
+- 若 schema 有 `description/type/constraint`，也允许以 `//` 注入在相关行上方（与 `report.annotate` 对齐）。
+
+需要决定：
+- 该 debug 视图是替代 `=== Execution Trace ===`，还是新增一个 section（例如 `=== Annotated Script ===`）？
+- 是否要新增独立开关（例如 `__nas__.settings.report.trace_view = "trace" | "script"`），以避免默认报告过长？
 
 ## 5) v1.5 叙事一致性补充（LLM / DM 使用视角）
 

@@ -188,9 +188,7 @@ fn execute_block<'a>(
             }
 
             if msg.starts_with("POSSIBLE_PATH_VALUE_RHS:") {
-                let code = msg
-                    .strip_prefix("POSSIBLE_PATH_VALUE_RHS: ")
-                    .unwrap_or("?");
+                let code = msg.strip_prefix("POSSIBLE_PATH_VALUE_RHS: ").unwrap_or("?");
                 let violation = ConstraintViolation {
                     expected: Evidence::Operation("Literal value on RHS".to_string()),
                     found: Evidence::Token("Path expression".to_string()),

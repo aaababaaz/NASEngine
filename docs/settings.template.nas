@@ -46,10 +46,11 @@ __nas__.settings:
   // 3) Reporting / Formatting
   // -------------------------------------------------------------------------
   report:
-    // `format` ("jsonc" | "toon", default: "jsonc")
+    // `format` ("jsonc" | "toon" | "nas", default: "jsonc")
     //
     // - "jsonc": JSON-with-comments style state output (comments come from schema `__attr.*`).
     // - "toon": TOON format output (see `docs/TOON.md`).
+    // - "nas": executable NAS dump (state serialized as NAS blocks + assignments).
     //
     // This controls the formatted state output returned by the engine/wasm runner (and used in prompt templates).
     format = "jsonc"
@@ -63,9 +64,9 @@ __nas__.settings:
 
     // `annotate` (bool, default: false)
     //
-    // When `format = "toon"`:
-    // - true: inject schema comments (`__attr.description`, plus `type/constraint`) into TOON output.
-    // - false: no schema annotations in TOON output.
+    // When `format = "toon"` or `format = "nas"`:
+    // - true: inject schema comments (`__attr.description`, plus `type/constraint`) into output.
+    // - false: no schema annotations.
     //
     // Note: JSONC output already shows schema comments where available.
     annotate = false

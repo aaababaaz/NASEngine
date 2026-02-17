@@ -86,7 +86,7 @@ This repo implements **NAS (Natural Action Script)** as a stateless Rust engine 
   - `@TABLE{...}` creation auto-writes `__nas__.schema.<path>.__attr.type = "table"` (and `__attr.fields_order` if absent) to keep table identity unambiguous.
   - Deep updates are **strict**: only create containers on `null/missing`; error if an intermediate is a non-container (e.g. `a.b = 2` then `a.b.c = ...`).
 - Reporting knobs:
-  - `__nas__.settings.report.format = "jsonc" | "toon"`.
+  - `__nas__.settings.report.format = "jsonc" | "toon" | "nas"` (NAS dump).
   - `__nas__.settings.report.annotate = true` injects schema descriptions (`__attr.description`) into TOON output.
   - `__nas__.settings.toon.force_tabular_arrays = true|false` (default `true`; when `false`, tabular arrays require uniform keys per TOON spec).
 - Runner contract (JS-Slash-Runner/SillyTavern):

@@ -140,7 +140,11 @@ x = 1
         output.error
     );
     assert_eq!(
-        output.final_state.to_json().get("x").and_then(|v| v.as_f64()),
+        output
+            .final_state
+            .to_json()
+            .get("x")
+            .and_then(|v| v.as_f64()),
         Some(1.0)
     );
 

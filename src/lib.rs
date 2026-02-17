@@ -6,6 +6,7 @@ pub mod ast;
 pub mod engine;
 pub mod error;
 pub mod lexer;
+pub mod nas_dump;
 pub mod parser;
 pub mod reporting;
 pub mod token;

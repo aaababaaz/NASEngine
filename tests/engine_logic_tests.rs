@@ -7,19 +7,13 @@ fn test_assignment_basics() {
         script: "x = 10".to_string(),
         initial_state: state.clone(),
     });
-    assert_eq!(
-        out1.final_state.0.get("x").unwrap().as_f64(),
-        Some(10.0)
-    );
+    assert_eq!(out1.final_state.0.get("x").unwrap().as_f64(), Some(10.0));
 
     let out2 = execute(ExecutionInput {
         script: "x = 20".to_string(),
         initial_state: state,
     });
-    assert_eq!(
-        out2.final_state.0.get("x").unwrap().as_f64(),
-        Some(20.0)
-    );
+    assert_eq!(out2.final_state.0.get("x").unwrap().as_f64(), Some(20.0));
 }
 
 #[test]
@@ -74,10 +68,7 @@ fn test_add_assign_number() {
         script: "x = 10\nx += 5".to_string(),
         initial_state: state,
     });
-    assert_eq!(
-        out1.final_state.0.get("x").unwrap().as_f64(),
-        Some(15.0)
-    );
+    assert_eq!(out1.final_state.0.get("x").unwrap().as_f64(), Some(15.0));
 }
 
 #[test]
@@ -87,10 +78,7 @@ fn test_sub_assign_number() {
         script: "x = 10\nx -= 3".to_string(),
         initial_state: state,
     });
-    assert_eq!(
-        out1.final_state.0.get("x").unwrap().as_f64(),
-        Some(7.0)
-    );
+    assert_eq!(out1.final_state.0.get("x").unwrap().as_f64(), Some(7.0));
 }
 
 #[test]
@@ -100,7 +88,9 @@ fn test_add_assign_array_push() {
         script: "list = [100]\nlist += 200".to_string(),
         initial_state: state,
     });
-    let arr = out1.final_state.0
+    let arr = out1
+        .final_state
+        .0
         .get("list")
         .unwrap()
         .as_array()
@@ -118,7 +108,9 @@ fn test_add_assign_empty_array_push() {
         initial_state: state,
     });
     assert!(out.error.is_none(), "Unexpected error: {:?}", out.error);
-    let arr = out.final_state.0
+    let arr = out
+        .final_state
+        .0
         .get("list")
         .unwrap()
         .as_array()
@@ -135,7 +127,9 @@ fn test_sub_assign_array_remove() {
         script: "list = [1, 2, 3, 2]\nlist -= 2".to_string(),
         initial_state: state,
     });
-    let arr = out1.final_state.0
+    let arr = out1
+        .final_state
+        .0
         .get("list")
         .unwrap()
         .as_array()

@@ -13,7 +13,7 @@
 - Condition paths: `AND/OR` (`&&/||`) + parentheses; UTF-8 paths; **0-match emits trace warning and is a no-op** (skips validation).
 - Dynamic columns: matched conditional assigns create missing columns (NoSQL style); optional trace warning via `__nas__.settings.table.warn_dynamic_column = true`.
 - Deep updates are strict: only create containers on `null/missing`; error if an intermediate is a non-container (`a.b = 2` then `a.b.c = ...`).
-- Reporting: parse errors still include last valid `=== Current State ===`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
+- Reporting: parse errors still include last valid `=== Current State ===`; `__nas__.settings.report.format` supports `"jsonc" | "toon" | "nas"`; TOON supports schema-driven field order + `report.annotate` + `toon.force_tabular_arrays`.
 - `ExecutionOutput.final_state` is always present (no `Option<State>`), simplifying consumers and ensuring reports always have a last-known state.
 - Runner: executes all ```nas fences inside `<UpdateVariable>...</UpdateVariable>`; otherwise executes only the **last** ```nas fence. Swipe/regenerate rolls **chat vars** back to the last executed snapshot before the assistant message (prevents “future info” but preserves `nas_report`). `MESSAGE_SWIPED` / `MESSAGE_EDITED` replay forward from the changed message to keep later `__nas_state__` chains consistent.
 
@@ -79,7 +79,7 @@
 - [x] Condition 0-match warning behavior (LLM-facing trace signal).
 - [x] Embed engine build metadata (git/version) and surface it to JS runner as `nas_engine`.
 - [ ] Optimization for large table queries (indexing).
-- [ ] Refinement of error messages.
+- [ ] Refinement of error messages (consider a “trace-as-script” annotated source view for LLM ergonomics).
 
 ## v1.5 Decisions (keep aligned with LLM ergonomics)
 - Schema shape: canonical A (`__nas__.schema.users.age.__attr...`); engine also tolerates B (`__attr.fields.*`) as compatibility.
@@ -94,7 +94,7 @@
 
 ## TODO (Docs & Validation)
 - Reconcile doc wording for table schema shape (A vs B) and missing-column behavior; keep `docs/patch_v1.5.md` as the delta log until spec is updated.
-- Check TOON output end-to-end (not just tests): `__nas__.settings.report.format = "toon"` and `compact` option; confirm CLI + wasm bridge behavior.
+- Check formatted output end-to-end (not just tests): `__nas__.settings.report.format = "toon" | "nas"` and `compact` option; confirm CLI + wasm bridge behavior.
 - Add a small “LLM ergonomics” note: dynamic column warning toggle (`__nas__.settings.table.warn_dynamic_column`) and multi-`[...]` nested table updates.
 
 ## TODO (Table Representation & TOON Tabular Arrays)

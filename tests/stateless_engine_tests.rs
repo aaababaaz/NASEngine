@@ -41,7 +41,10 @@ fn test_stateless_persistence() {
         script: "x += 1".to_string(),
         initial_state: state1,
     });
-    assert_eq!(out2_replay.final_state.0.get("x").unwrap().as_f64(), Some(2.0));
+    assert_eq!(
+        out2_replay.final_state.0.get("x").unwrap().as_f64(),
+        Some(2.0)
+    );
 }
 
 #[test]

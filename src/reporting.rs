@@ -1,6 +1,7 @@
 //! 错误报告和状态可视化模块。
 
 use crate::engine::{ExecutionOutput, TraceEvent};
+use crate::nas_dump::{NasDumpOptions, NasFormatter};
 use crate::toon::{ToonFormatter, ToonOptions};
 use ariadne::{Color, Config, Label, LabelAttach, Report, ReportKind, Source};
 use serde_json::Value as JsonValue;
@@ -110,8 +111,8 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
     // 3. Current State
     let state = &output.final_state;
     writeln!(&mut buffer, "\n=== Current State ===").unwrap();
+    let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
     if output_format == "toon" {
-        let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
         let toon_options = ToonOptions {
             annotate: annotate_mode,
             force_tabular_arrays,
@@ -122,9 +123,19 @@ pub fn create_report(output: &ExecutionOutput, source: &str) -> String {
             ToonFormatter::format_with_schema_options(&state.to_json(), schema_root, toon_options)
         )
         .unwrap();
+    } else if output_format == "nas" {
+        let nas_options = NasDumpOptions {
+            annotate: annotate_mode,
+            ..NasDumpOptions::default()
+        };
+        writeln!(
+            &mut buffer,
+            "{}",
+            NasFormatter::format_with_schema_options(&state.to_json(), schema_root, nas_options)
+        )
+        .unwrap();
     } else {
         // Default JSONC
-        let schema_root = state.0 .0.get("__nas__").and_then(|v| v.get("schema"));
         let jsonc = state_to_jsonc(&state.to_json(), schema_root, 0);
         writeln!(&mut buffer, "{}", jsonc).unwrap();
     }

@@ -1,5 +1,9 @@
 use nas_engine::{
-    create_report, execute, reporting::state_to_jsonc, toon::{ToonFormatter, ToonOptions}, version, ExecutionInput, State, Value,
+    create_report, execute,
+    nas_dump::{NasDumpOptions, NasFormatter},
+    reporting::state_to_jsonc,
+    toon::{ToonFormatter, ToonOptions},
+    version, ExecutionInput, State, Value,
 };
 use wasm_bindgen::prelude::*;
 
@@ -54,6 +58,15 @@ pub fn execute_nas(script: &str, state_json: &str) -> String {
                 ToonOptions {
                     annotate,
                     force_tabular_arrays,
+                },
+            )
+        } else if output_format == "nas" {
+            NasFormatter::format_with_schema_options(
+                &state.to_json(),
+                schema,
+                NasDumpOptions {
+                    annotate,
+                    ..NasDumpOptions::default()
                 },
             )
         } else {
